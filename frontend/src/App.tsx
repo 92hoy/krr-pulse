@@ -3,7 +3,8 @@ import { DlqDetailDrawer } from './components/dlq/DlqDetailDrawer';
 import { BottomNav, SiteFooter, SiteHeader } from './components/layout/SiteHeader';
 import { useBrokerArena } from './hooks/useBrokerArena';
 import { useHashRoute } from './lib/routes';
-import { KafkaPage, RabbitPage, RacePage, RedisPage } from './pages/ExperimentPages';
+import { IsolationPage, RacePage, ReplayPage, SpikePage } from './pages/ExperimentPages';
+import type { BrokerId } from './types/brokerArena';
 import { OverviewPage } from './pages/OverviewPage';
 
 export default function App() {
@@ -11,7 +12,11 @@ export default function App() {
   const route = useHashRoute();
   const [dlqOpen, setDlqOpen] = useState(false);
   const closeDlq = useCallback(() => setDlqOpen(false), []);
-  const openDlq = useCallback(() => setDlqOpen(true), []);
+  const [dlqBroker, setDlqBroker] = useState<BrokerId>('RABBITMQ');
+  const openDlq = useCallback((b: BrokerId) => {
+    setDlqBroker(b);
+    setDlqOpen(true);
+  }, []);
 
   return (
     <div className="relative flex min-h-screen flex-col">
@@ -36,9 +41,9 @@ export default function App() {
 
         {route === 'overview' && <OverviewPage />}
         {route === 'race' && <RacePage state={state} actions={actions} />}
-        {route === 'kafka' && <KafkaPage state={state} actions={actions} />}
-        {route === 'redis' && <RedisPage state={state} actions={actions} />}
-        {route === 'rabbitmq' && <RabbitPage state={state} actions={actions} onOpenDlq={openDlq} />}
+        {route === 'replay' && <ReplayPage state={state} actions={actions} />}
+        {route === 'spike' && <SpikePage state={state} actions={actions} />}
+        {route === 'isolation' && <IsolationPage state={state} actions={actions} onOpenDlq={openDlq} />}
       </main>
 
       <div className="relative pb-16 md:pb-0">
@@ -46,7 +51,14 @@ export default function App() {
       </div>
       <BottomNav route={route} state={state} />
 
-      <DlqDetailDrawer open={dlqOpen} onClose={closeDlq} rabbit={state.rabbit} onReplay={actions.dlqReplay} />
+      <DlqDetailDrawer
+        open={dlqOpen}
+        onClose={closeDlq}
+        dlq={state.dlq}
+        broker={dlqBroker}
+        onBrokerChange={setDlqBroker}
+        onReplay={actions.dlqReplay}
+      />
     </div>
   );
 }

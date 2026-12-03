@@ -18,20 +18,23 @@ import {
   type ArenaTransport,
   type BrokerId,
   type ConnectionStatus,
+  type DlqLaneState,
   type DlqSummary,
   type FeedItem,
   type LaneState,
+  type ReplayLaneState,
+  type SpikeLaneState,
 } from '../types/brokerArena';
 
 export const TOTAL_ORDERS = 2000;
-export const KAFKA_REPLAY_FROM = 1000;
-export const REDIS_SPIKE_COUNT = 10000;
-export const RABBIT_BAD = 50;
-export const RABBIT_GOOD = 150;
+export const REPLAY_FROM = 0;
+export const SPIKE_COUNT = 10000;
+export const POISON_BAD = 50;
+export const POISON_GOOD = 150;
 export const CONSUMER_DELAY_MS = 50;
 const FEED_LIMIT = 8;
 
-type Channel = 'race' | 'kafka' | 'redis' | 'rabbit';
+type Channel = 'race' | 'replay' | 'spike' | 'poison';
 
 interface InternalState extends ArenaState {
   awaiting: Record<Channel, boolean>;
@@ -69,28 +72,21 @@ const emptyLane = (broker: BrokerId): LaneState => ({
 const emptyLanes = () =>
   Object.fromEntries(BROKERS.map((b) => [b, emptyLane(b)])) as Record<BrokerId, LaneState>;
 
+const byBroker = <L,>(make: (b: BrokerId) => L) => Object.fromEntries(BROKERS.map((b) => [b, make(b)])) as Record<BrokerId, L>;
+
 const initialScenarios = () => ({
-  kafka: {
-    status: 'IDLE' as const,
+  replay: {
     runId: null,
-    fromOffset: KAFKA_REPLAY_FROM,
-    currentOffset: KAFKA_REPLAY_FROM,
-    processedCount: 0,
-    totalCount: TOTAL_ORDERS - KAFKA_REPLAY_FROM,
-    durationSec: null,
+    lanes: byBroker<ReplayLaneState>((broker) => ({ broker, status: 'IDLE', progress: null, result: null })),
   },
-  redis: {
-    status: 'IDLE' as const,
+  spike: {
     runId: null,
-    count: REDIS_SPIKE_COUNT,
-    processedCount: 0,
-    streamLength: 0,
-    maxLen: 5000,
-    trimmedCount: 0,
-    avgLatencyMs: 0,
-    p99LatencyMs: 0,
+    lanes: byBroker<SpikeLaneState>((broker) => ({ broker, status: 'IDLE', progress: null, result: null })),
   },
-  rabbit: { status: 'IDLE' as const, runId: null, summary: emptySummary(), items: [], lastReplay: null },
+  dlq: {
+    runId: null,
+    lanes: byBroker<DlqLaneState>((broker) => ({ broker, status: 'IDLE', summary: emptySummary(), items: [], lastReplay: null, isolatedAfterMs: null })),
+  },
 });
 
 const initialState = (): InternalState => ({
@@ -105,34 +101,38 @@ const initialState = (): InternalState => ({
   lanes: emptyLanes(),
   feed: [],
   ...initialScenarios(),
-  awaiting: { race: false, kafka: false, redis: false, rabbit: false },
+  awaiting: { race: false, replay: false, spike: false, poison: false },
 });
 
 const channelOf = (event: ArenaEvent): Channel | null => {
   const t = event.eventType;
   if (t.startsWith('RACE_')) return 'race';
-  if (t.startsWith('KAFKA_')) return 'kafka';
-  if (t.startsWith('REDIS_')) return 'redis';
-  if (t.startsWith('DLQ_')) return 'rabbit';
+  if (t.startsWith('REPLAY_')) return 'replay';
+  if (t.startsWith('SPIKE_')) return 'spike';
+  if (t.startsWith('DLQ_')) return 'poison';
   return null;
 };
 
-const currentRunId = (s: InternalState, c: Channel) =>
-  c === 'race' ? s.raceRunId : c === 'kafka' ? s.kafka.runId : c === 'redis' ? s.redis.runId : s.rabbit.runId;
+const scenarioKey = { replay: 'replay', spike: 'spike', poison: 'dlq' } as const;
+
+const currentRunId = (s: InternalState, c: Channel) => (c === 'race' ? s.raceRunId : s[scenarioKey[c]].runId);
 
 const withRunId = (s: InternalState, c: Channel, runId: string): InternalState => {
   const awaiting = { ...s.awaiting, [c]: false };
-  switch (c) {
-    case 'race':
-      return { ...s, awaiting, raceRunId: runId };
-    case 'kafka':
-      return { ...s, awaiting, kafka: { ...s.kafka, runId } };
-    case 'redis':
-      return { ...s, awaiting, redis: { ...s.redis, runId } };
-    case 'rabbit':
-      return { ...s, awaiting, rabbit: { ...s.rabbit, runId } };
-  }
+  if (c === 'race') return { ...s, awaiting, raceRunId: runId };
+  const k = scenarioKey[c];
+  return { ...s, awaiting, [k]: { ...s[k], runId } };
 };
+
+const setLane = <K extends 'replay' | 'spike' | 'dlq'>(
+  s: InternalState,
+  k: K,
+  broker: BrokerId,
+  patch: Partial<InternalState[K]['lanes'][BrokerId]>,
+): InternalState => ({
+  ...s,
+  [k]: { ...s[k], lanes: { ...s[k].lanes, [broker]: { ...s[k].lanes[broker], ...patch } } },
+});
 
 const pushFeed = (feed: FeedItem[], item: FeedItem) => [item, ...feed].slice(0, FEED_LIMIT);
 
@@ -210,51 +210,52 @@ function applyEvent(s: InternalState, event: ArenaEvent): InternalState {
       return { ...s, consumerDelayMs: event.payload.delayMs };
     case 'RUN_RESET':
       return resetState(s);
-    case 'KAFKA_REPLAY_PROGRESS':
-      return { ...s, kafka: { ...s.kafka, ...event.payload, status: 'RUNNING' } };
-    case 'KAFKA_REPLAY_COMPLETED':
-      return {
-        ...s,
-        kafka: {
-          ...s.kafka,
-          status: 'DONE',
-          fromOffset: event.payload.fromOffset,
-          totalCount: event.payload.totalCount,
-          processedCount: event.payload.totalCount,
-          currentOffset: event.payload.fromOffset + event.payload.totalCount,
-          durationSec: event.payload.durationSec,
+    case 'REPLAY_PROGRESS':
+      return setLane(s, 'replay', event.payload.broker, { status: 'RUNNING', progress: event.payload });
+    case 'REPLAY_COMPLETED': {
+      const p = event.payload;
+      return setLane(s, 'replay', p.broker, {
+        status: 'DONE',
+        result: p,
+        progress: {
+          broker: p.broker,
+          fromOffset: p.fromOffset,
+          currentOffset: p.fromOffset + p.processedCount,
+          processedCount: p.processedCount,
+          totalCount: p.totalCount,
+          availableCount: p.availableCount,
+          supported: p.supported,
         },
-      };
-    case 'REDIS_SPIKE_PROGRESS':
-      return { ...s, redis: { ...s.redis, ...event.payload, status: 'RUNNING' } };
-    case 'REDIS_SPIKE_COMPLETED':
-      return { ...s, redis: { ...s.redis, ...event.payload, processedCount: event.payload.count, status: 'DONE' } };
-    case 'DLQ_RETRY_PROGRESS':
-      return {
-        ...s,
-        rabbit: {
-          ...s.rabbit,
-          summary: event.payload.summary,
-          status: s.rabbit.status === 'REPLAYING' ? 'REPLAYING' : 'INJECTING',
-        },
-      };
+      });
+    }
+    case 'SPIKE_PROGRESS':
+      return setLane(s, 'spike', event.payload.broker, { status: 'RUNNING', progress: event.payload });
+    case 'SPIKE_COMPLETED':
+      return setLane(s, 'spike', event.payload.broker, { status: 'DONE', progress: event.payload, result: event.payload });
+    case 'DLQ_RETRY_PROGRESS': {
+      const lane = s.dlq.lanes[event.payload.broker];
+      return setLane(s, 'dlq', event.payload.broker, {
+        summary: event.payload.summary,
+        status: lane.status === 'REPLAYING' ? 'REPLAYING' : 'INJECTING',
+      });
+    }
     case 'DLQ_QUARANTINED':
-      return {
-        ...s,
-        rabbit: { ...s.rabbit, status: 'QUARANTINED', summary: event.payload.summary, items: event.payload.items, lastReplay: null },
-      };
+      return setLane(s, 'dlq', event.payload.broker, {
+        status: 'QUARANTINED',
+        summary: event.payload.summary,
+        items: event.payload.items,
+        lastReplay: null,
+        isolatedAfterMs: event.elapsedMs,
+      });
     case 'DLQ_REPLAY_COMPLETED': {
-      const failed = new Set(event.payload.results.filter((r) => r.status === 'STILL_FAILED').map((r) => r.dlqId));
-      return {
-        ...s,
-        rabbit: {
-          ...s.rabbit,
-          status: 'REPLAYED',
-          summary: event.payload.summary,
-          items: s.rabbit.items.filter((i) => failed.has(i.dlqId)),
-          lastReplay: event.payload,
-        },
-      };
+      const p = event.payload;
+      const failed = new Set(p.results.filter((r) => r.status === 'STILL_FAILED').map((r) => r.dlqId));
+      return setLane(s, 'dlq', p.broker, {
+        status: 'REPLAYED',
+        summary: p.summary,
+        items: s.dlq.lanes[p.broker].items.filter((i) => failed.has(i.dlqId)),
+        lastReplay: p,
+      });
     }
   }
 }
@@ -294,14 +295,24 @@ function reducer(s: InternalState, a: Action): InternalState {
             lanes: emptyLanes(),
             feed: [],
           };
-        case 'kafka':
-          return { ...s, awaiting, kafka: { ...scen.kafka, status: 'RUNNING' } };
-        case 'redis':
-          return { ...s, awaiting, redis: { ...scen.redis, status: 'RUNNING' } };
-        case 'rabbit':
+        case 'replay':
+          return { ...s, awaiting, replay: { ...scen.replay, lanes: byBroker((b) => ({ ...scen.replay.lanes[b], status: 'RUNNING' })) } };
+        case 'spike':
+          return { ...s, awaiting, spike: { ...scen.spike, lanes: byBroker((b) => ({ ...scen.spike.lanes[b], status: 'RUNNING' })) } };
+        case 'poison':
           return a.kind === 'REPLAY'
-            ? { ...s, awaiting, rabbit: { ...s.rabbit, runId: null, status: 'REPLAYING' } }
-            : { ...s, awaiting, rabbit: { ...scen.rabbit, status: 'INJECTING' } };
+            ? {
+                ...s,
+                awaiting,
+                dlq: {
+                  runId: null,
+                  lanes: byBroker((b) => {
+                    const l = s.dlq.lanes[b];
+                    return l.items.length ? { ...l, status: 'REPLAYING' as const } : l;
+                  }),
+                },
+              }
+            : { ...s, awaiting, dlq: { ...scen.dlq, lanes: byBroker((b) => ({ ...scen.dlq.lanes[b], status: 'INJECTING' as const })) } };
       }
       return s;
     }
@@ -407,10 +418,10 @@ export function useBrokerArena() {
         dispatch({ type: 'RESET' });
         await transportRef.current?.reset().catch(() => undefined);
       },
-      kafkaReplay: () => run('kafka', (t) => t.kafkaReplay({ fromOffset: KAFKA_REPLAY_FROM })),
-      redisSpike: () => run('redis', (t) => t.redisSpike({ count: REDIS_SPIKE_COUNT })),
-      rabbitPoison: () => run('rabbit', (t) => t.rabbitPoison({ badCount: RABBIT_BAD, goodCount: RABBIT_GOOD }), 'POISON'),
-      dlqReplay: () => run('rabbit', (t) => t.rabbitDlqReplay(), 'REPLAY'),
+      replay: () => run('replay', (t) => t.replay({ fromOffset: REPLAY_FROM })),
+      spike: () => run('spike', (t) => t.spike({ count: SPIKE_COUNT })),
+      poison: () => run('poison', (t) => t.poison({ badCount: POISON_BAD, goodCount: POISON_GOOD }), 'POISON'),
+      dlqReplay: () => run('poison', (t) => t.dlqReplay(), 'REPLAY'),
       dismissNotice: () => dispatch({ type: 'DISMISS_NOTICE' }),
     }),
     [run],

@@ -1,5 +1,6 @@
 import { ROUTES, type RouteId } from '../../lib/routes';
-import type { ArenaState } from '../../types/brokerArena';
+import { BROKERS, type ArenaState } from '../../types/brokerArena';
+import { RouteIcon } from '../icons';
 import { ModeBadge } from '../TopControlBar';
 
 export const REPO_URL = 'https://github.com/92hoy/krr-pulse';
@@ -8,9 +9,9 @@ export const REPO_URL = 'https://github.com/92hoy/krr-pulse';
 export function runningRoutes(state: ArenaState): Set<RouteId> {
   const s = new Set<RouteId>();
   if (state.raceStatus === 'RUNNING') s.add('race');
-  if (state.kafka.status === 'RUNNING') s.add('kafka');
-  if (state.redis.status === 'RUNNING') s.add('redis');
-  if (state.rabbit.status === 'INJECTING' || state.rabbit.status === 'REPLAYING') s.add('rabbitmq');
+  if (BROKERS.some((b) => state.replay.lanes[b].status === 'RUNNING')) s.add('replay');
+  if (BROKERS.some((b) => state.spike.lanes[b].status === 'RUNNING')) s.add('spike');
+  if (BROKERS.some((b) => ['INJECTING', 'REPLAYING'].includes(state.dlq.lanes[b].status))) s.add('isolation');
   return s;
 }
 
@@ -47,7 +48,7 @@ export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState
                   active ? 'bg-elevated text-white' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
                 }`}
               >
-                <span aria-hidden className="text-[13px]">{r.icon}</span>
+                <RouteIcon route={r.id} className="h-4 w-4" />
                 {r.label}
                 {running.has(r.id) && (
                   <span className="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-warning" aria-label="실행 중" />
@@ -96,8 +97,8 @@ export function BottomNav({ route, state }: { route: RouteId; state: ArenaState 
                 }`}
               >
                 {active && <span className={`absolute inset-x-4 top-0 h-0.5 rounded-full ${r.accent}`} aria-hidden />}
-                <span className="relative text-lg leading-none" aria-hidden>
-                  {r.icon}
+                <span className="relative" aria-hidden>
+                  <RouteIcon route={r.id} className="h-5 w-5" />
                   {running.has(r.id) && (
                     <span className="absolute -right-1.5 -top-0.5 h-2 w-2 animate-pulse-dot rounded-full bg-warning" />
                   )}

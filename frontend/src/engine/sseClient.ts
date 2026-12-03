@@ -6,10 +6,10 @@
  *   POST /api/race/start            { totalCount }          → { runId }
  *   POST /api/control/delay         { delayMs }
  *   POST /api/reset
- *   POST /api/kafka/replay          { fromOffset }          → { runId }
- *   POST /api/redis/spike           { count }               → { runId }
- *   POST /api/rabbitmq/poison       { badCount, goodCount } → { runId }
- *   POST /api/rabbitmq/dlq/replay                           → { runId }
+ *   POST /api/replay                { fromOffset }          → { runId }   (all brokers)
+ *   POST /api/spike                 { count }               → { runId }   (all brokers)
+ *   POST /api/poison                { badCount, goodCount } → { runId }   (all brokers)
+ *   POST /api/dlq/replay                                    → { runId }   (all brokers)
  */
 import { ARENA_EVENT_TYPES, type ArenaEvent, type ArenaTransport } from '../types/brokerArena';
 
@@ -149,16 +149,16 @@ export class LiveArenaTransport implements ArenaTransport {
   async reset() {
     await this.post('/api/reset');
   }
-  kafkaReplay(req: { fromOffset: number }) {
-    return this.post<{ runId: string }>('/api/kafka/replay', req);
+  replay(req: { fromOffset: number }) {
+    return this.post<{ runId: string }>('/api/replay', req);
   }
-  redisSpike(req: { count: number }) {
-    return this.post<{ runId: string }>('/api/redis/spike', req);
+  spike(req: { count: number }) {
+    return this.post<{ runId: string }>('/api/spike', req);
   }
-  rabbitPoison(req: { badCount: number; goodCount: number }) {
-    return this.post<{ runId: string }>('/api/rabbitmq/poison', req);
+  poison(req: { badCount: number; goodCount: number }) {
+    return this.post<{ runId: string }>('/api/poison', req);
   }
-  rabbitDlqReplay() {
-    return this.post<{ runId: string }>('/api/rabbitmq/dlq/replay');
+  dlqReplay() {
+    return this.post<{ runId: string }>('/api/dlq/replay');
   }
 }

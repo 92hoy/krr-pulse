@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
+import { BrokerBadge, BrokerLogo } from './icons';
 import { fmtInt, fmtSec } from '../lib/format';
 import { BROKERS, type ArenaState, type FeedItem, type LaneState } from '../types/brokerArena';
 
@@ -14,7 +15,7 @@ function RaceLane({ lane, running }: { lane: LaneState; running: boolean }) {
   return (
     <div className="grid grid-cols-1 items-center gap-x-5 gap-y-2 py-3.5 md:grid-cols-[11rem_1fr_17rem]">
       <div className="flex items-center gap-2.5">
-        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${tone.dot}`} aria-hidden />
+        <BrokerBadge broker={lane.broker} size="sm" />
         <div className="min-w-0">
           <div className="font-semibold text-slate-100">{meta.short}</div>
           <div className="truncate text-xs text-slate-500">{meta.tagline}</div>
@@ -98,7 +99,7 @@ function MilestoneFeed({ feed }: { feed: FeedItem[] }) {
                 item.kind === 'FINISH' ? `${BROKER_TONE[item.broker].soft}` : ''
               }`}
             >
-              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${BROKER_TONE[item.broker].bg}`} aria-hidden />
+              <BrokerLogo broker={item.broker} className="h-3.5 w-3.5" />
               <span className="num w-14 shrink-0 text-xs text-slate-500">{fmtSec(item.elapsedMs)}</span>
               <span className={item.kind === 'FINISH' ? 'font-semibold text-slate-100' : 'text-slate-300'}>
                 {item.kind === 'FINISH' && '🏁 '}

@@ -1,42 +1,36 @@
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import type { BrokerId } from '../types/brokerArena';
+import type { RouteId } from '../lib/routes';
+import { BrokerLogo, RouteIcon } from '../components/icons';
 
-const EXPERIMENTS: { hash: string; icon: string; tone: string; border: string; eyebrow: string; title: string; text: string }[] = [
+const EXPERIMENTS: { hash: string; route: RouteId; eyebrow: string; title: string; text: string }[] = [
   {
     hash: '#/race',
-    icon: '⚡',
-    tone: 'text-slate-300',
-    border: 'hover:border-line-focus',
-    eyebrow: '01 · 세 브로커 공통',
+    route: 'race',
+    eyebrow: '01 · 처리량',
     title: '동시 주문 2,000건 레이스',
     text: '같은 부하에서 처리량·백로그·완주 시간을 비교하고, 컨슈머 지연을 걸어 차이를 키워 봅니다.',
   },
   {
-    hash: '#/kafka',
-    icon: '⏪',
-    tone: 'text-kafka',
-    border: 'hover:border-kafka/50',
-    eyebrow: '02 · Apache Kafka',
-    title: '오프셋 되감기 재처리',
-    text: '소비가 끝난 로그를 새 컨슈머 그룹이 다시 읽어도 기존 서비스의 오프셋은 그대로입니다.',
+    hash: '#/replay',
+    route: 'replay',
+    eyebrow: '02 · 재처리',
+    title: '지나간 메시지 다시 읽기',
+    text: 'Kafka는 전부, Redis는 남겨 둔 만큼, RabbitMQ는 0건. 소비가 끝난 2,000건을 다시 요청해 봅니다.',
   },
   {
-    hash: '#/redis',
-    icon: '🔥',
-    tone: 'text-redis',
-    border: 'hover:border-redis/50',
-    eyebrow: '03 · Redis Streams',
-    title: '초저지연 스파이크',
-    text: '10,000건 버스트의 서브 밀리초 지연과 MAXLEN 트리밍으로 메모리 상한을 확인합니다.',
+    hash: '#/spike',
+    route: 'spike',
+    eyebrow: '03 · 스파이크',
+    title: '10,000건 버스트',
+    text: '한꺼번에 몰린 트래픽에서 평균·p99 지연과 버스트 이후 각 브로커에 남는 데이터를 비교합니다.',
   },
   {
-    hash: '#/rabbitmq',
-    icon: '☠️',
-    tone: 'text-rabbit',
-    border: 'hover:border-rabbit/50',
-    eyebrow: '04 · RabbitMQ',
-    title: 'DLQ 격리 & 일괄 복구',
-    text: '불량 주문 50건이 재시도 후 DLQ로 격리되고, 페이로드를 검사한 뒤 일괄 복구됩니다.',
+    hash: '#/isolation',
+    route: 'isolation',
+    eyebrow: '04 · 장애 격리',
+    title: '불량 메시지 격리 & 복구',
+    text: 'DLX(RabbitMQ) · 재시도 토픽/DLT(Kafka) · PEL/XAUTOCLAIM(Redis)으로 불량 50건을 격리하고 복구합니다.',
   },
 ];
 
@@ -72,7 +66,8 @@ export function OverviewPage() {
         <div className="relative max-w-3xl">
           <div className="flex flex-wrap gap-2 text-xs font-semibold">
             {BROKER_ORDER.map((b) => (
-              <span key={b} className={`rounded-full border px-2.5 py-1 ${BROKER_TONE[b].border} ${BROKER_TONE[b].soft} ${BROKER_TONE[b].text}`}>
+              <span key={b} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${BROKER_TONE[b].border} ${BROKER_TONE[b].soft} ${BROKER_TONE[b].text}`}>
+                <BrokerLogo broker={b} className="h-3.5 w-3.5" />
                 {BROKER_META[b].name}
               </span>
             ))}
@@ -94,7 +89,7 @@ export function OverviewPage() {
               ⚡ 레이스 시작하기
             </a>
             <a
-              href="#/rabbitmq"
+              href="#/isolation"
               className="inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-elevated px-5 py-3 text-sm font-semibold text-slate-200 hover:border-line-focus"
             >
               장애 복구 시연 보기 →
@@ -105,20 +100,27 @@ export function OverviewPage() {
 
       <section aria-labelledby="exp-title">
         <h2 id="exp-title" className="px-1 text-lg font-semibold text-white">
-          실험 4가지
+          실험 4가지 · 모두 세 브로커 동시 비교
         </h2>
         <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {EXPERIMENTS.map((e) => (
-            <a key={e.hash} href={e.hash} className={`card group flex flex-col p-5 transition ${e.border}`}>
+            <a key={e.hash} href={e.hash} className="card group flex flex-col p-5 transition hover:border-line-focus">
               <div className="flex items-center justify-between">
-                <span className={`text-xs font-semibold ${e.tone}`}>{e.eyebrow}</span>
-                <span className="text-xl" aria-hidden>
-                  {e.icon}
+                <span className="text-xs font-semibold text-slate-400">{e.eyebrow}</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-elevated text-slate-200 group-hover:text-white" aria-hidden>
+                  <RouteIcon route={e.route} className="h-[18px] w-[18px]" />
                 </span>
               </div>
               <h3 className="mt-3 font-semibold text-white">{e.title}</h3>
               <p className="mt-1.5 flex-1 text-sm leading-relaxed text-slate-400">{e.text}</p>
-              <span className="mt-4 text-sm font-medium text-slate-300 group-hover:text-white">실행해 보기 →</span>
+              <div className="mt-4 flex items-center justify-between">
+                <span className="text-sm font-medium text-slate-300 group-hover:text-white">실행해 보기 →</span>
+                <span className="flex gap-1.5" aria-label="세 브로커 비교">
+                  {BROKER_ORDER.map((b) => (
+                    <BrokerLogo key={b} broker={b} className="h-3.5 w-3.5" />
+                  ))}
+                </span>
+              </div>
             </a>
           ))}
         </div>
@@ -135,7 +137,10 @@ export function OverviewPage() {
               <th className="w-36 pb-3 font-medium" />
               {BROKER_ORDER.map((b) => (
                 <th key={b} className={`pb-3 font-semibold normal-case tracking-normal ${BROKER_TONE[b].text}`}>
-                  {BROKER_META[b].name}
+                  <span className="inline-flex items-center gap-1.5">
+                    <BrokerLogo broker={b} className="h-4 w-4" />
+                    {BROKER_META[b].name}
+                  </span>
                 </th>
               ))}
             </tr>
@@ -156,7 +161,10 @@ export function OverviewPage() {
         <div className="mt-4 grid gap-3 md:hidden">
           {BROKER_ORDER.map((b) => (
             <div key={b} className="rounded-xl border border-line bg-elevated/60 p-4">
-              <div className={`font-semibold ${BROKER_TONE[b].text}`}>{BROKER_META[b].name}</div>
+              <div className={`flex items-center gap-2 font-semibold ${BROKER_TONE[b].text}`}>
+                <BrokerLogo broker={b} className="h-4 w-4" />
+                {BROKER_META[b].name}
+              </div>
               <dl className="mt-2 space-y-1.5 text-sm">
                 {COMPARE.map((row) => (
                   <div key={row.label} className="flex justify-between gap-3">

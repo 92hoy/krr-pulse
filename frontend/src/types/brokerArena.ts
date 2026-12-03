@@ -70,43 +70,55 @@ export interface ConsumerDelayChangedPayload {
   delayMs: number;
 }
 
-// ───────────────────────────── Kafka replay ─────────────────────────────
+// ───────────────────────────── Replay (all brokers) ─────────────────────────────
 
-export interface KafkaReplayProgressPayload {
+export interface ReplayProgressPayload {
+  broker: BrokerId;
   fromOffset: number;
   currentOffset: number;
   processedCount: number;
+  /** requested messages (log end − fromOffset) */
   totalCount: number;
+  /** how many of the requested messages the broker still holds */
+  availableCount: number;
+  supported: boolean;
 }
 
-export interface KafkaReplayCompletedPayload {
+export interface ReplayCompletedPayload {
+  broker: BrokerId;
   fromOffset: number;
   totalCount: number;
-  durationSec: number;
-}
-
-// ───────────────────────────── Redis spike ─────────────────────────────
-
-export interface RedisSpikeProgressPayload {
-  count: number;
   processedCount: number;
-  streamLength: number;
-  maxLen: number;
-  trimmedCount: number;
-  avgLatencyMs: number;
-  p99LatencyMs: number;
+  availableCount: number;
+  durationSec: number;
+  avgTps: number;
+  supported: boolean;
+  note: string;
+  feedMessage: string;
 }
 
-export interface RedisSpikeCompletedPayload {
+// ───────────────────────────── Spike (all brokers) ─────────────────────────────
+
+export interface SpikeProgressPayload {
+  broker: BrokerId;
   count: number;
+  publishedCount: number;
+  processedCount: number;
+  /** messages still stored by the broker */
+  retainedCount: number;
+  /** MAXLEN / x-max-length, or null when unbounded (Kafka log) */
+  maxLen: number | null;
+  trimmedCount: number;
   avgLatencyMs: number;
   p99LatencyMs: number;
-  maxLen: number;
-  streamLength: number;
-  trimmedCount: number;
 }
 
-// ───────────────────────────── RabbitMQ DLQ ─────────────────────────────
+export interface SpikeCompletedPayload extends SpikeProgressPayload {
+  durationMs: number;
+  feedMessage: string;
+}
+
+// ───────────────────────────── Poison / DLQ (all brokers) ─────────────────────────────
 
 export interface DlqSummary {
   successCount: number;
@@ -139,11 +151,12 @@ export interface DlqItem {
 }
 
 export interface DlqRetryProgressPayload {
+  broker: BrokerId;
   summary: DlqSummary;
 }
 
 export interface DlqQuarantinedPayload {
-  broker: 'RABBITMQ';
+  broker: BrokerId;
   summary: DlqSummary;
   items: DlqItem[];
 }
@@ -157,6 +170,7 @@ export interface DlqReplayResult {
 }
 
 export interface DlqReplayCompletedPayload {
+  broker: BrokerId;
   replayId: string;
   totalCount: number;
   recoveredCount: number;
@@ -174,10 +188,10 @@ export interface ArenaPayloadMap {
   RACE_MILESTONE: RaceSnapshotPayload;
   RACE_FINISHED: RaceFinishedPayload;
   CONSUMER_DELAY_CHANGED: ConsumerDelayChangedPayload;
-  KAFKA_REPLAY_PROGRESS: KafkaReplayProgressPayload;
-  KAFKA_REPLAY_COMPLETED: KafkaReplayCompletedPayload;
-  REDIS_SPIKE_PROGRESS: RedisSpikeProgressPayload;
-  REDIS_SPIKE_COMPLETED: RedisSpikeCompletedPayload;
+  REPLAY_PROGRESS: ReplayProgressPayload;
+  REPLAY_COMPLETED: ReplayCompletedPayload;
+  SPIKE_PROGRESS: SpikeProgressPayload;
+  SPIKE_COMPLETED: SpikeCompletedPayload;
   DLQ_RETRY_PROGRESS: DlqRetryProgressPayload;
   DLQ_QUARANTINED: DlqQuarantinedPayload;
   DLQ_REPLAY_COMPLETED: DlqReplayCompletedPayload;
@@ -192,10 +206,10 @@ export const ARENA_EVENT_TYPES: readonly ArenaEventType[] = [
   'RACE_MILESTONE',
   'RACE_FINISHED',
   'CONSUMER_DELAY_CHANGED',
-  'KAFKA_REPLAY_PROGRESS',
-  'KAFKA_REPLAY_COMPLETED',
-  'REDIS_SPIKE_PROGRESS',
-  'REDIS_SPIKE_COMPLETED',
+  'REPLAY_PROGRESS',
+  'REPLAY_COMPLETED',
+  'SPIKE_PROGRESS',
+  'SPIKE_COMPLETED',
   'DLQ_RETRY_PROGRESS',
   'DLQ_QUARANTINED',
   'DLQ_REPLAY_COMPLETED',
@@ -219,10 +233,10 @@ export interface ArenaTransport {
   startRace(req: { totalCount: number }): Promise<{ runId: string }>;
   setConsumerDelay(req: { delayMs: number }): Promise<void>;
   reset(): Promise<void>;
-  kafkaReplay(req: { fromOffset: number }): Promise<{ runId: string }>;
-  redisSpike(req: { count: number }): Promise<{ runId: string }>;
-  rabbitPoison(req: { badCount: number; goodCount: number }): Promise<{ runId: string }>;
-  rabbitDlqReplay(): Promise<{ runId: string }>;
+  replay(req: { fromOffset: number }): Promise<{ runId: string }>;
+  spike(req: { count: number }): Promise<{ runId: string }>;
+  poison(req: { badCount: number; goodCount: number }): Promise<{ runId: string }>;
+  dlqReplay(): Promise<{ runId: string }>;
   dispose(): void;
 }
 
@@ -251,34 +265,35 @@ export interface FeedItem {
   message: string;
 }
 
-export interface KafkaReplayState {
+export interface ReplayLaneState {
+  broker: BrokerId;
   status: ScenarioStatus;
-  runId: string | null;
-  fromOffset: number;
-  currentOffset: number;
-  processedCount: number;
-  totalCount: number;
-  durationSec: number | null;
+  progress: ReplayProgressPayload | null;
+  result: ReplayCompletedPayload | null;
 }
 
-export interface RedisSpikeState {
+export interface SpikeLaneState {
+  broker: BrokerId;
   status: ScenarioStatus;
-  runId: string | null;
-  count: number;
-  processedCount: number;
-  streamLength: number;
-  maxLen: number;
-  trimmedCount: number;
-  avgLatencyMs: number;
-  p99LatencyMs: number;
+  progress: SpikeProgressPayload | null;
+  result: SpikeCompletedPayload | null;
 }
 
-export interface RabbitDlqState {
-  status: 'IDLE' | 'INJECTING' | 'QUARANTINED' | 'REPLAYING' | 'REPLAYED';
-  runId: string | null;
+export type DlqLaneStatus = 'IDLE' | 'INJECTING' | 'QUARANTINED' | 'REPLAYING' | 'REPLAYED';
+
+export interface DlqLaneState {
+  broker: BrokerId;
+  status: DlqLaneStatus;
   summary: DlqSummary;
   items: DlqItem[];
   lastReplay: DlqReplayCompletedPayload | null;
+  /** ms from the poison command until every bad message was isolated */
+  isolatedAfterMs: number | null;
+}
+
+export interface ScenarioState<L> {
+  runId: string | null;
+  lanes: Record<BrokerId, L>;
 }
 
 export interface ArenaState {
@@ -292,7 +307,7 @@ export interface ArenaState {
   consumerDelayMs: number;
   lanes: Record<BrokerId, LaneState>;
   feed: FeedItem[];
-  kafka: KafkaReplayState;
-  redis: RedisSpikeState;
-  rabbit: RabbitDlqState;
+  replay: ScenarioState<ReplayLaneState>;
+  spike: ScenarioState<SpikeLaneState>;
+  dlq: ScenarioState<DlqLaneState>;
 }

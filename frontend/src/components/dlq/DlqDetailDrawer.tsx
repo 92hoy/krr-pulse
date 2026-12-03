@@ -1,6 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fmtInt, fmtTime } from '../../lib/format';
-import type { DlqItem, DlqReasonCode, RabbitDlqState } from '../../types/brokerArena';
+import { BROKER_META, BROKER_TONE } from '../../lib/brokers';
+import { MECHANISM } from '../../lib/mechanisms';
+import { BROKERS, type BrokerId, type DlqItem, type DlqLaneState, type DlqReasonCode, type ScenarioState } from '../../types/brokerArena';
+import { BrokerLogo } from '../icons';
 import { Button } from '../ui';
 
 type Filter = 'ALL' | DlqReasonCode;
@@ -90,7 +93,7 @@ function ItemDetail({ item }: { item: DlqItem }) {
       </div>
       {item.headers && (
         <div>
-          <div className="mb-1.5 text-xs font-medium text-slate-400">AMQP headers</div>
+          <div className="mb-1.5 text-xs font-medium text-slate-400">headers · 브로커 메타데이터</div>
           <JsonView value={item.headers} />
         </div>
       )}
@@ -101,24 +104,29 @@ function ItemDetail({ item }: { item: DlqItem }) {
 export function DlqDetailDrawer({
   open,
   onClose,
-  rabbit,
+  dlq,
+  broker,
+  onBrokerChange,
   onReplay,
 }: {
   open: boolean;
   onClose: () => void;
-  rabbit: RabbitDlqState;
+  dlq: ScenarioState<DlqLaneState>;
+  broker: BrokerId;
+  onBrokerChange: (b: BrokerId) => void;
   onReplay: () => void;
 }) {
+  const lane = dlq.lanes[broker];
   const [filter, setFilter] = useState<Filter>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   const items = useMemo(
-    () => (filter === 'ALL' ? rabbit.items : rabbit.items.filter((i) => i.reasonCode === filter)),
-    [rabbit.items, filter],
+    () => (filter === 'ALL' ? lane.items : lane.items.filter((i) => i.reasonCode === filter)),
+    [lane.items, filter],
   );
   const selected = items.find((i) => i.dlqId === selectedId) ?? items[0] ?? null;
-  const replaying = rabbit.status === 'REPLAYING';
+  const replaying = BROKERS.some((b) => dlq.lanes[b].status === 'REPLAYING');
 
   useEffect(() => {
     if (!open) return;
@@ -149,15 +157,15 @@ export function DlqDetailDrawer({
       >
         <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-rabbit">
-              <span className="h-2 w-2 rounded-full bg-rabbit" /> RabbitMQ · orders.dlq
+            <div className={`flex items-center gap-2 text-xs font-semibold tracking-wider ${BROKER_TONE[broker].text}`}>
+              <BrokerLogo broker={broker} className="h-3.5 w-3.5" /> {BROKER_META[broker].short} · {MECHANISM.isolation[broker].location}
             </div>
             <h2 id="dlq-title" className="mt-1 text-lg font-semibold text-white">
-              DLQ 격리 내역
+              격리 내역
             </h2>
             <p className="num mt-0.5 text-xs text-slate-400">
-              정상 {fmtInt(rabbit.summary.successCount)} · DLQ {fmtInt(rabbit.summary.dlqCount)} · 음수 수량{' '}
-              {rabbit.summary.reasonBreakdown.NEGATIVE_QUANTITY} · PG 타임아웃 {rabbit.summary.reasonBreakdown.PG_TIMEOUT}
+              정상 {fmtInt(lane.summary.successCount)} · 격리 {fmtInt(lane.summary.dlqCount)} · 음수 수량{' '}
+              {lane.summary.reasonBreakdown.NEGATIVE_QUANTITY} · PG 타임아웃 {lane.summary.reasonBreakdown.PG_TIMEOUT}
             </p>
           </div>
           <button
@@ -170,14 +178,33 @@ export function DlqDetailDrawer({
           </button>
         </header>
 
+        <div className="grid grid-cols-3 gap-1.5 border-b border-line px-5 py-3" role="tablist" aria-label="브로커 선택">
+          {BROKERS.map((b) => (
+            <button
+              key={b}
+              role="tab"
+              aria-selected={b === broker}
+              onClick={() => {
+                onBrokerChange(b);
+                setSelectedId(null);
+              }}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-line px-2 py-1.5 text-xs text-slate-400 hover:text-slate-200 aria-selected:border-line-focus aria-selected:bg-elevated aria-selected:text-white"
+            >
+              <BrokerLogo broker={b} className="h-3.5 w-3.5" />
+              <span className="truncate">{BROKER_META[b].short}</span>
+              <span className="num opacity-60">{dlq.lanes[b].items.length}</span>
+            </button>
+          ))}
+        </div>
+
         <div className="flex-1 overflow-y-auto px-5 py-4">
-          {rabbit.lastReplay && (
+          {lane.lastReplay && (
             <div className="mb-4 rounded-xl border border-success/30 bg-success/5 p-3">
               <div className="text-sm font-semibold text-success">
-                최근 일괄 복구 · {fmtInt(rabbit.lastReplay.recoveredCount)} / {fmtInt(rabbit.lastReplay.totalCount)}건 복구
+                최근 일괄 복구 · {fmtInt(lane.lastReplay.recoveredCount)} / {fmtInt(lane.lastReplay.totalCount)}건 복구
               </div>
               <ul className="num mt-2 max-h-40 space-y-1 overflow-y-auto text-xs">
-                {[...rabbit.lastReplay.results].sort((a, b) => (a.status === b.status ? 0 : a.status === 'STILL_FAILED' ? -1 : 1)).map((r) => (
+                {[...lane.lastReplay.results].sort((a, b) => (a.status === b.status ? 0 : a.status === 'STILL_FAILED' ? -1 : 1)).map((r) => (
                   <li key={r.dlqId} className="flex gap-2">
                     <span className={r.status === 'RECOVERED' ? 'text-success' : 'text-warning'}>
                       {r.status === 'RECOVERED' ? '✓' : '!'}
@@ -190,14 +217,14 @@ export function DlqDetailDrawer({
             </div>
           )}
 
-          {rabbit.items.length === 0 ? (
-            <p className="py-10 text-center text-sm text-slate-500">DLQ가 비어 있습니다.</p>
+          {lane.items.length === 0 ? (
+            <p className="py-10 text-center text-sm text-slate-500">격리된 메시지가 없습니다.</p>
           ) : (
             <>
               <div className="mb-3 flex gap-1.5" role="tablist">
                 {FILTERS.map((f) => {
                   const count =
-                    f.id === 'ALL' ? rabbit.items.length : rabbit.items.filter((i) => i.reasonCode === f.id).length;
+                    f.id === 'ALL' ? lane.items.length : lane.items.filter((i) => i.reasonCode === f.id).length;
                   return (
                     <button
                       key={f.id}
@@ -247,10 +274,10 @@ export function DlqDetailDrawer({
 
         <footer className="flex items-center justify-between gap-3 border-t border-line px-5 py-4">
           <p className="text-xs text-slate-500">
-            음수 수량은 보정 후, PG 타임아웃은 재승인 후 메인 큐로 재발행합니다.
+            세 브로커의 격리분을 함께 복구합니다. 음수 수량은 보정 후, PG 타임아웃은 재승인 후 재발행합니다.
           </p>
-          <Button variant="rabbit" onClick={onReplay} disabled={replaying || rabbit.items.length === 0} className="shrink-0">
-            {replaying ? '복구 중…' : `🔁 ${fmtInt(rabbit.items.length)}건 일괄 복구`}
+          <Button variant="rabbit" onClick={onReplay} disabled={replaying || BROKERS.every((b) => dlq.lanes[b].items.length === 0)} className="shrink-0">
+            {replaying ? '복구 중…' : `🔁 ${fmtInt(BROKERS.reduce((n, b) => n + dlq.lanes[b].items.length, 0))}건 일괄 복구`}
           </Button>
         </footer>
       </aside>
