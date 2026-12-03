@@ -63,14 +63,18 @@ UI 컴포넌트 ─┤                                                          
 
 ## 📊 벤치마크
 
-> ⏳ **실측 대기 중** — 로컬 Docker 브로커 스택 + k6로 측정한 결과를 Step 3에서 기재합니다.
-> 현재 DEMO 화면의 수치는 브로커별 특성을 표현한 **시뮬레이션 프로파일이며 실측값이 아닙니다.**
+k6로 2,000건 주문을 50 VU가 HTTP로 인가한 실측값입니다 (2026-12-03, 4 vCPU Linux 컨테이너, 로컬 Docker 브로커).
+원본 출력과 해석, 재현 방법은 [load-test/RESULTS.md](load-test/RESULTS.md)를 참고하세요.
+측정 환경이 다르면 수치도 달라지므로, 본인 장비에서 `./load-test/run-all.sh`로 다시 측정해 교체하는 것을 권장합니다.
+DEMO 화면의 수치는 브로커별 특성을 표현한 **시뮬레이션 프로파일이며 실측값이 아닙니다.**
 
-| 브로커 | 평균 TPS | p95 지연 | 완주 시간 | +50ms 지연 시 |
+| 브로커 | 평균 TPS | p95 지연 (E2E) | 완주 시간 | +50ms 지연 시 |
 | --- | :-: | :-: | :-: | :-: |
-| Redis Streams | — | — | — | — |
-| Apache Kafka | — | — | — | — |
-| RabbitMQ | — | — | — | — |
+| Redis Streams | 1,800 | 29.4 ms | 1.11 초 | 3.35 초 |
+| Apache Kafka | 1,788 | 40.9 ms | 1.12 초 | 3.46 초 |
+| RabbitMQ | 1,744 | 513.2 ms | 1.15 초 | 3.73 초 |
+
+> 이 조건에서는 HTTP 인입(지연 없음)과 컨슈머 처리량(+50ms)이 병목이라 완주 시간은 비슷하고, 브로커 차이는 주로 지연 시간에서 드러납니다.
 
 ## 🚀 로컬 실행
 
@@ -103,7 +107,7 @@ frontend/src
 ## 🛣️ 로드맵
 
 - [x] **Step 1** — 프론트엔드 · 공통 이벤트 스키마 · DEMO 시뮬레이션 엔진 · Cloudflare Pages 배포
-- [ ] **Step 2** — Docker 브로커 스택(Kafka KRaft · Redis · RabbitMQ) + Spring Boot 프로듀서/컨슈머 · SSE 중계
-- [ ] **Step 3** — k6 실측 벤치마크 및 결과 기재
+- [x] **Step 2** — Docker 브로커 스택(Kafka KRaft · Redis · RabbitMQ) + Spring Boot 프로듀서/컨슈머 · SSE 중계
+- [x] **Step 3** — k6 실측 벤치마크 및 결과 기재
 
 <sub>공개 사이트는 Cloudflare Pages(무료)에서 DEMO 모드로 동작하고, 실제 브로커 스택은 비용 없이 로컬 Docker에서만 실행합니다.</sub>
