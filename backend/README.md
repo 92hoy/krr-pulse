@@ -52,6 +52,8 @@ that its SSE events carry.
 | GET | `/api/events` | | SSE stream (event name = `eventType`, data = envelope) |
 | POST | `/api/race/start` | `{totalCount: 2000}` | Purges old backlog and starts a race |
 | GET | `/api/race/status` | | Counters, durations, p50/p95/p99 latency per broker |
+| POST | `/api/bench/start` | `{totalCount: 2000}` | Load-test run: opens a run without publishing |
+| POST | `/api/bench/orders` | `{runId, seq}` | Load-test order: publishes order `seq` to all three brokers (202) |
 | POST | `/api/control/delay` | `{delayMs: 50}` | Consumer delay, `0` to turn off |
 | POST | `/api/reset` | | Stops tracking, purges race and DLQ queues, delay back to 0 |
 | POST | `/api/kafka/replay` | `{fromOffset: 1000}` | Re-reads the last race's orders from index `fromOffset` (0-based) |

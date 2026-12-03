@@ -91,6 +91,46 @@ public class RaceService {
         return run;
     }
 
+    /**
+     * Load-test mode: opens a run but publishes nothing. Orders arrive one HTTP request at a time
+     * from k6 (see {@link #publishExternal}), and the usual ticker/SSE pipeline reports progress.
+     */
+    public synchronized RaceRun startExternal(Integer requestedTotal) {
+        int total = requestedTotal == null ? settings.totalCount : Math.max(1, Math.min(requestedTotal, 100_000));
+        for (BrokerLane lane : lanes) {
+            try {
+                lane.ensureReady();
+                lane.purge();
+            } catch (Exception e) {
+                throw new BrokerUnavailableException(lane.broker().label() + " is not reachable: " + e.getMessage(), e);
+            }
+        }
+        RaceRun run = new RaceRun(Ids.newRunId(), total, delay.get());
+        tracker.setCurrent(run);
+        Map<String, Object> started = new LinkedHashMap<>();
+        started.put("totalCount", total);
+        started.put("consumerDelayMs", run.consumerDelayMs);
+        started.put("brokers", lanes.stream().map(l -> l.broker().name()).toList());
+        started.put("source", "LOAD_TEST");
+        hub.publish("RACE_STARTED", run.runId, 0, started);
+        return run;
+    }
+
+    /** Publishes order {@code seq} of the current run to every broker, on the calling (HTTP) thread. */
+    public void publishExternal(String runId, int seq) {
+        RaceRun run = tracker.current();
+        if (run == null || !run.runId.equals(runId)) {
+            throw new IllegalStateException("Run " + runId + " is not the current run");
+        }
+        if (seq < 1 || seq > run.total) {
+            throw new IllegalArgumentException("seq must be between 1 and " + run.total);
+        }
+        long now = System.nanoTime();
+        for (BrokerLane lane : lanes) {
+            lane.publish(run, run.lanes.get(lane.broker()), new OrderMessage(run.runId, seq, now));
+        }
+    }
+
     public synchronized void reset() {
         tracker.setCurrent(null);
         for (BrokerLane lane : lanes) {

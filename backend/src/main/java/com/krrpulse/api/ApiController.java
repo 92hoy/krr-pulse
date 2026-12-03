@@ -53,6 +53,7 @@ public class ApiController {
     public record ReplayRequest(Integer fromOffset) {}
     public record SpikeRequest(Integer count) {}
     public record PoisonRequest(Integer badCount, Integer goodCount) {}
+    public record BenchOrderRequest(String runId, Integer seq) {}
 
     /** LIVE-mode detection for the frontend. Tries to connect any broker that is not connected yet. */
     @GetMapping("/health")
@@ -92,6 +93,19 @@ public class ApiController {
     @GetMapping("/race/status")
     public Map<String, Object> raceStatus() {
         return race.status(tracker.current());
+    }
+
+    /** k6 load test: open a run whose orders are sent one per request to /api/bench/orders. */
+    @PostMapping("/bench/start")
+    public Map<String, Object> benchStart(@RequestBody(required = false) StartRequest req) {
+        RaceRun run = race.startExternal(req == null ? null : req.totalCount());
+        return Map.of("runId", run.runId, "totalCount", run.total, "consumerDelayMs", run.consumerDelayMs);
+    }
+
+    @PostMapping("/bench/orders")
+    public ResponseEntity<Void> benchOrder(@RequestBody BenchOrderRequest req) {
+        race.publishExternal(req.runId(), req.seq() == null ? 0 : req.seq());
+        return ResponseEntity.accepted().build();
     }
 
     @PostMapping("/control/delay")

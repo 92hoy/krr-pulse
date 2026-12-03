@@ -1,0 +1,36 @@
+run run_20261203_073123_7ee8 (delay 0ms): KAFKA 1.12s 1788 TPS p95 40.9ms | REDIS_STREAMS 1.11s 1800 TPS p95 29.4ms | RABBITMQ 1.15s 1744 TPS p95 513.2ms
+orders-50vu delay=0ms total=2000
+broker          completion_s  avg_tps  e2e_p95_ms  e2e_p99_ms  processed
+KAFKA                   1.12     1788        40.9        51.1       2000
+REDIS_STREAMS           1.11     1800        29.4        35.6       2000
+RABBITMQ                1.15     1744       513.2       568.5       2000
+http_req_duration: avg 27.27ms p95 82.16ms
+http_req_failed: 0.00%
+run run_20261203_073124_3b66 (delay 0ms): KAFKA 0.04s 51958 TPS p95 22.7ms | REDIS_STREAMS 0.05s 39068 TPS p95 33.6ms | RABBITMQ 0.08s 23876 TPS p95 55.7ms
+run run_20261203_073125_90c2 (delay 0ms): KAFKA 0.07s 29424 TPS p95 57.4ms | REDIS_STREAMS 0.12s 16470 TPS p95 76.2ms | RABBITMQ 0.16s 12476 TPS p95 85.4ms
+run run_20261203_073125_132b (delay 0ms): KAFKA 0.03s 58132 TPS p95 23.3ms | REDIS_STREAMS 0.06s 34123 TPS p95 50.3ms | RABBITMQ 0.07s 26924 TPS p95 31.1ms
+race-internal delay=0ms total=2000
+broker          completion_s  avg_tps  e2e_p95_ms  e2e_p99_ms  processed
+KAFKA                   0.03    58132        23.3        23.6       2000
+REDIS_STREAMS           0.06    34123        50.3        50.8       2000
+RABBITMQ                0.07    26924        31.1        31.5       2000
+http_req_duration: avg 11.27ms p95 30.73ms
+http_req_failed: 0.00%
+run run_20261203_073125_062f (delay 50ms): KAFKA 3.46s 578 TPS p95 2555.9ms | REDIS_STREAMS 3.35s 598 TPS p95 2380.7ms | RABBITMQ 3.73s 536 TPS p95 2784.1ms
+orders-50vu delay=50ms total=2000
+broker          completion_s  avg_tps  e2e_p95_ms  e2e_p99_ms  processed
+KAFKA                   3.46      578      2555.9      2576.6       2000
+REDIS_STREAMS           3.35      598      2380.7      2457.6       2000
+RABBITMQ                3.73      536      2784.1      2874.8       2000
+http_req_duration: avg 20.81ms p95 62.57ms
+http_req_failed: 0.00%
+run run_20261203_073159_81a4 (delay 50ms): KAFKA 3.29s 608 TPS p95 3105.5ms | REDIS_STREAMS 3.29s 609 TPS p95 3119.6ms | RABBITMQ 3.19s 627 TPS p95 3000.1ms
+run run_20261203_073203_6f8e (delay 50ms): KAFKA 3.23s 618 TPS p95 3057.2ms | REDIS_STREAMS 3.29s 608 TPS p95 3126.8ms | RABBITMQ 3.18s 629 TPS p95 2995ms
+run run_20261203_073206_bf82 (delay 50ms): KAFKA 3.3s 607 TPS p95 3127.7ms | REDIS_STREAMS 3.29s 608 TPS p95 3124.3ms | RABBITMQ 3.18s 629 TPS p95 3012.5ms
+race-internal delay=50ms total=2000
+broker          completion_s  avg_tps  e2e_p95_ms  e2e_p99_ms  processed
+KAFKA                    3.3      607      3127.7      3227.5       2000
+REDIS_STREAMS           3.29      608      3124.3      3225.3       2000
+RABBITMQ                3.18      629      3012.5      3115.9       2000
+http_req_duration: avg 3.59ms p95 13.59ms
+http_req_failed: 0.00%
