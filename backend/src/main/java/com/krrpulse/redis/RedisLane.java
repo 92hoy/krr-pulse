@@ -51,12 +51,18 @@ public class RedisLane implements BrokerLane {
     private volatile RedisAsyncCommands<String, String> publisher;
     private volatile RedisCommands<String, String> admin;
     private volatile StatefulRedisConnection<String, String> readerConn;
+    private final int retention;
+    private volatile String trimmedRunId;
+    /** Stream entry ID of every order of the latest run, for replay. */
+    private volatile IdLog idLog;
 
     public RedisLane(RedisConnections connections,
                      @Value("${krr.redis.race-stream}") String stream,
+                     @Value("${krr.redis.race-retention}") int retention,
                      RaceTracker tracker, ConsumerDelay delay, RaceSettings settings) {
         this.connections = connections;
         this.stream = stream;
+        this.retention = retention;
         this.tracker = tracker;
         this.delay = delay;
         this.workers = WorkerPools.fixed("redis-consume", settings.consumerConcurrency);
@@ -117,6 +123,7 @@ public class RedisLane implements BrokerLane {
                 }
                 done.await();
                 reader.xack(stream, GROUP, batch.stream().map(StreamMessage::getId).toArray(String[]::new));
+                applyRetention(reader);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
@@ -129,6 +136,24 @@ public class RedisLane implements BrokerLane {
         }
     }
 
+    /**
+     * Memory retention window: once the consumer group has processed the whole run, keep only the
+     * newest {@code retention} entries (XTRIM MAXLEN). Trimming only after the group caught up means
+     * no unread order is ever dropped during the race.
+     */
+    private void applyRetention(RedisCommands<String, String> cmd) {
+        RaceRun run = tracker.current();
+        if (run == null || run.runId.equals(trimmedRunId)) {
+            return;
+        }
+        LaneMetrics lane = run.lanes.get(Broker.REDIS_STREAMS);
+        if (lane.finished()) {
+            trimmedRunId = run.runId;
+            Long trimmed = cmd.xtrim(stream, retention);
+            log.info("Redis retention: kept the newest {} entries of {} ({} trimmed)", retention, stream, trimmed);
+        }
+    }
+
     @Override
     public void purge() {
         // Drop old entries and move the group cursor to the end, so nothing stale is delivered.
@@ -138,14 +163,56 @@ public class RedisLane implements BrokerLane {
 
     @Override
     public void publish(RaceRun run, LaneMetrics lane, OrderMessage msg) {
+        IdLog ids = idLogFor(run);
         publisher.xadd(stream, XAddArgs.Builder.maxlen(100_000).approximateTrimming(), "m", msg.encode())
                 .whenComplete((id, ex) -> {
                     if (ex != null) {
                         lane.publishFailed.incrementAndGet();
                     } else {
+                        ids.ids[msg.seq()] = id;
                         lane.published.incrementAndGet();
                     }
                 });
+    }
+
+    private IdLog idLogFor(RaceRun run) {
+        IdLog current = idLog;
+        if (current == null || !current.runId.equals(run.runId)) {
+            synchronized (this) {
+                current = idLog;
+                if (current == null || !current.runId.equals(run.runId)) {
+                    current = new IdLog(run.runId, run.total);
+                    idLog = current;
+                }
+            }
+        }
+        return current;
+    }
+
+    public IdLog lastIdLog() {
+        return idLog;
+    }
+
+    public String stream() {
+        return stream;
+    }
+
+    public RedisCommands<String, String> admin() {
+        return admin;
+    }
+
+    public int retention() {
+        return retention;
+    }
+
+    public static final class IdLog {
+        public final String runId;
+        public final String[] ids; // by seq, 1-based
+
+        IdLog(String runId, int total) {
+            this.runId = runId;
+            this.ids = new String[total + 1];
+        }
     }
 
     private static void sleepQuietly(long ms) {

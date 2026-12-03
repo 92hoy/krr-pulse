@@ -31,6 +31,7 @@ krr:
   redis:
     uri: redis://localhost:6379
     race-stream: "krr:race:orders"
+    race-retention: 1500   # entries kept after the consumer group caught up (memory window)
     spike-stream: "krr:spike"
     spike-max-len: 5000
   rabbitmq:
@@ -38,3 +39,7 @@ krr:
     port: 5672
     username: guest
     password: guest
+
+logging:
+  level:
+    org.apache.kafka: WARN

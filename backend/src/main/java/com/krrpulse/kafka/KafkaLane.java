@@ -98,20 +98,7 @@ public class KafkaLane implements BrokerLane {
         if (isReady()) {
             return;
         }
-        Properties ap = new Properties();
-        ap.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
-        ap.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, 5000);
-        ap.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, 8000);
-        try (Admin admin = Admin.create(ap)) {
-            try {
-                admin.createTopics(List.of(new NewTopic(topic, partitions, (short) 1))).all().get(8, TimeUnit.SECONDS);
-                log.info("Created topic {} ({} partitions)", topic, partitions);
-            } catch (Exception e) {
-                if (!(e.getCause() instanceof TopicExistsException)) {
-                    throw e;
-                }
-            }
-        }
+        ensureTopics(bootstrap, Map.of(topic, partitions));
         if (producer == null) {
             Properties pp = new Properties();
             pp.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
@@ -149,7 +136,31 @@ public class KafkaLane implements BrokerLane {
         started.await();
     }
 
-    static Properties consumerProps(String bootstrap) {
+    /** Creates the topics that do not exist yet (replication factor 1, single local broker). */
+    public static void ensureTopics(String bootstrap, Map<String, Integer> topics) throws Exception {
+        Properties ap = new Properties();
+        ap.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
+        ap.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, 5000);
+        ap.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, 8000);
+        try (Admin admin = Admin.create(ap)) {
+            for (Map.Entry<String, Integer> t : topics.entrySet()) {
+                try {
+                    admin.createTopics(List.of(new NewTopic(t.getKey(), t.getValue(), (short) 1))).all().get(8, TimeUnit.SECONDS);
+                    log.info("Created topic {} ({} partitions)", t.getKey(), t.getValue());
+                } catch (Exception e) {
+                    if (!(e.getCause() instanceof TopicExistsException)) {
+                        throw e;
+                    }
+                }
+            }
+        }
+    }
+
+    public KafkaProducer<String, String> producer() {
+        return producer;
+    }
+
+    public static Properties consumerProps(String bootstrap) {
         Properties cp = new Properties();
         cp.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
         cp.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
