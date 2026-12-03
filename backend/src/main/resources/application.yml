@@ -1,0 +1,40 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: krr-pulse-backend
+  mvc:
+    async:
+      request-timeout: -1   # SSE streams stay open until the client disconnects
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+krr:
+  cors:
+    # Vite dev server, any localhost port, and the Cloudflare Pages site (plus preview deployments).
+    allowed-origin-patterns: "http://localhost:*,http://127.0.0.1:*,https://krr-pulse.pages.dev,https://*.krr-pulse.pages.dev"
+  race:
+    total-count: 2000
+    publisher-threads: 8          # bounded worker pool size per broker lane
+    publisher-queue-capacity: 256 # bounded hand-off queue; CallerRunsPolicy applies back-pressure
+    consumer-concurrency: 32      # processing workers per broker consumer
+    tick-ms: 120                  # SSE snapshot cadence (spec: 100-150ms)
+  kafka:
+    bootstrap-servers: localhost:9092
+    race-topic: krr.race.orders
+    partitions: 3
+  redis:
+    uri: redis://localhost:6379
+    race-stream: "krr:race:orders"
+    spike-stream: "krr:spike"
+    spike-max-len: 5000
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
