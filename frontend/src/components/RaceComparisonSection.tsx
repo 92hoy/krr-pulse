@@ -43,7 +43,7 @@ function RaceLane({ lane, running }: { lane: LaneState; running: boolean }) {
         </span>
       </div>
 
-      <div className="num grid grid-cols-3 gap-3 text-right text-sm">
+      <div className="num grid grid-cols-3 gap-3 whitespace-nowrap text-right text-sm">
         <div>
           <div className="text-[11px] uppercase tracking-wider text-slate-500">처리</div>
           <div className="font-semibold text-slate-100">
@@ -156,17 +156,17 @@ function ResultBoard({ state }: { state: ArenaState }) {
 export function RaceComparisonSection({ state }: { state: ArenaState }) {
   const running = state.raceStatus === 'RUNNING';
   return (
-    <section className="card p-5 sm:p-6" aria-labelledby="race-title">
+    <section id="race-board" className="card scroll-mt-20 p-4 sm:p-6" aria-labelledby="race-title">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 id="race-title" className="text-lg font-semibold text-white">
             메인 레이스 비교
           </h2>
-          <p className="text-sm text-slate-400">
+          <p className="hidden text-sm text-slate-400 sm:block">
             같은 2,000건 주문을 세 브로커에 동시에 발행하고, 컨슈머가 모두 소진할 때까지의 처리량과 백로그를 비교합니다.
           </p>
         </div>
-        <span className="text-xs text-slate-500">Lag = 컨슈머 그룹 지연 · PEL = 미확인 Pending · Q = 큐 적재량</span>
+        <span className="hidden text-xs text-slate-500 sm:inline">Lag = 컨슈머 그룹 지연 · PEL = 미확인 Pending · Q = 큐 적재량</span>
       </div>
 
       <div className="mt-3 divide-y divide-line">

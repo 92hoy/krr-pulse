@@ -39,11 +39,16 @@
 | ⏪ | **Kafka 오프셋 재처리** | 새 컨슈머 그룹이 오프셋 #1,000으로 되감아 재소비 — 기존 서비스의 커밋 오프셋은 그대로 |
 | 🔥 | **Redis 초저지연 스파이크** | 10,000건 버스트의 평균 / p99 지연과 `MAXLEN 5,000` 트리밍으로 메모리 상한 유지 확인 |
 | ☠️ | **RabbitMQ DLQ 격리 & 복구** | 불량 주문 50건(음수 수량 · PG 타임아웃)이 3회 재시도 후 DLQ로 격리, 슬라이드 패널에서 JSON 검사 후 일괄 복구 |
+| 📱 | **실험별 페이지 · 반응형** | 상단 내비(데스크톱) / 하단 탭바(모바일)로 실험을 나누고, 실행 중인 실험은 메뉴에 표시 |
 
 <details>
 <summary>📸 스크린샷</summary>
 
-![Dashboard](docs/screenshot.png)
+| 개요 | 모바일 |
+| :-: | :-: |
+| <img src="docs/overview.png" width="560" /> | <img src="docs/mobile.png" width="200" /> |
+
+![Race](docs/screenshot.png)
 ![DLQ drawer](docs/dlq-drawer.png)
 
 </details>
@@ -96,10 +101,11 @@ frontend/src
 │   ├── demoSimulationEngine.ts     # 백엔드 없이 모든 시나리오를 재현하는 시뮬레이터
 │   └── sseClient.ts                # SSE 연결 · 재연결 · 중복 제거 + LIVE REST 명령
 ├── hooks/useBrokerArena.ts         # 모드 감지 · runId 관리 · 이벤트 → 상태 리듀서
+├── pages/                          # 개요 · 레이스 · Kafka · Redis · RabbitMQ (해시 라우팅)
 └── components/
+    ├── layout/SiteHeader.tsx       # 헤더 · 데스크톱 내비 · 모바일 하단 탭바 · 푸터
     ├── TopControlBar.tsx           # 발사 · 지연 · 리셋 · 모드/상태 표시
     ├── RaceComparisonSection.tsx   # 레이스 레인 · 마일스톤 피드 · 완주 결과
-    ├── SignatureCardsSection.tsx
     ├── cards/                      # KafkaReplay · RedisSpike · RabbitDlq 카드
     └── dlq/DlqDetailDrawer.tsx     # DLQ 페이로드 JSON 검사 · 일괄 복구 패널
 ```

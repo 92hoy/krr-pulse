@@ -9,7 +9,7 @@ const STATUS_STYLE = {
   FINISHED: 'text-success',
 } as const;
 
-function ModeBadge({ state }: { state: ArenaState }) {
+export function ModeBadge({ state }: { state: ArenaState }) {
   const { connection } = state;
   const cfg =
     connection === 'LIVE'
@@ -35,27 +35,19 @@ export function TopControlBar({ state, actions }: { state: ArenaState; actions: 
   const delayOn = state.consumerDelayMs > 0;
 
   return (
-    <header className="card relative overflow-hidden p-5 sm:p-6">
+    <section className="card relative overflow-hidden p-4 sm:p-6" aria-label="레이스 컨트롤">
       <div
         aria-hidden
         className="pointer-events-none absolute -top-24 right-0 h-48 w-2/3 bg-[radial-gradient(closest-side,rgb(99_102_241/0.18),transparent),radial-gradient(closest-side,rgb(16_185_129/0.12),transparent)] blur-2xl"
       />
       <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-center gap-3.5">
-          <img src="/favicon.svg" alt="" className="h-11 w-11 rounded-xl ring-1 ring-line" />
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-              KRR Pulse <span className="font-medium text-slate-400">관제실</span>
-            </h1>
-            <p className="mt-0.5 text-sm text-slate-400">
-              <span className="text-kafka">Kafka</span> · <span className="text-redis">Redis Streams</span> ·{' '}
-              <span className="text-rabbit">RabbitMQ</span> 실시간 비교 레이스 & 장애·복구 플레이그라운드
-            </p>
-          </div>
+        <div>
+          <h2 className="text-lg font-semibold text-white">레이스 컨트롤</h2>
+          <p className="mt-0.5 hidden text-sm text-slate-400 sm:block">동시 주문을 발사하고, 컨슈머 지연을 걸어 부하 변화를 비교합니다.</p>
         </div>
 
-        <div className="flex flex-wrap gap-2.5">
-          <Button variant="primary" onClick={actions.fireRace} disabled={running} className="px-5">
+        <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap [&>button]:whitespace-nowrap">
+          <Button variant="primary" onClick={actions.fireRace} disabled={running} className="col-span-2 px-5">
             <span aria-hidden>⚡</span> 동시 주문 {fmtInt(state.totalCount)}건 발사
           </Button>
           <Button
@@ -65,7 +57,7 @@ export function TopControlBar({ state, actions }: { state: ArenaState; actions: 
             disabled={running}
             title="모든 컨슈머에 메시지당 처리 지연을 인가해 백로그가 쌓이는 모습을 관찰합니다"
           >
-            <span aria-hidden>🐢</span> 컨슈머 지연 +{CONSUMER_DELAY_MS}ms
+            <span aria-hidden>🐢</span> 지연 +{CONSUMER_DELAY_MS}ms
             <span className="num text-[11px] opacity-70">{delayOn ? 'ON' : 'OFF'}</span>
           </Button>
           <Button variant="ghost" onClick={actions.reset}>
@@ -74,7 +66,7 @@ export function TopControlBar({ state, actions }: { state: ArenaState; actions: 
         </div>
       </div>
 
-      <div className="relative mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+      <div className="relative mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4 sm:mt-5">
         <ModeBadge state={state} />
         <Chip>
           <span className="text-slate-400">상태</span>
@@ -95,17 +87,6 @@ export function TopControlBar({ state, actions }: { state: ArenaState; actions: 
         )}
       </div>
 
-      {state.notice && (
-        <div
-          role="status"
-          className="relative mt-4 flex items-start justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-2.5 text-sm text-amber-100"
-        >
-          <span>⚠️ {state.notice}</span>
-          <button className="text-amber-200/80 hover:text-white" onClick={actions.dismissNotice} aria-label="알림 닫기">
-            ✕
-          </button>
-        </div>
-      )}
-    </header>
+    </section>
   );
 }

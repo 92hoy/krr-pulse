@@ -1,0 +1,156 @@
+import { ROUTES, type RouteId } from '../../lib/routes';
+import type { ArenaState } from '../../types/brokerArena';
+import { ModeBadge } from '../TopControlBar';
+
+export const REPO_URL = 'https://github.com/92hoy/krr-pulse';
+
+/** Which experiments are currently running — shown as a pulsing dot in the nav. */
+export function runningRoutes(state: ArenaState): Set<RouteId> {
+  const s = new Set<RouteId>();
+  if (state.raceStatus === 'RUNNING') s.add('race');
+  if (state.kafka.status === 'RUNNING') s.add('kafka');
+  if (state.redis.status === 'RUNNING') s.add('redis');
+  if (state.rabbit.status === 'INJECTING' || state.rabbit.status === 'REPLAYING') s.add('rabbitmq');
+  return s;
+}
+
+function GitHubIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="currentColor" aria-hidden>
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+    </svg>
+  );
+}
+
+export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState }) {
+  const running = runningRoutes(state);
+  return (
+    <header className="sticky top-0 z-40 border-b border-line bg-canvas/80 backdrop-blur-xl">
+      <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:h-16 sm:px-6">
+        <a href="#/" className="flex shrink-0 items-center gap-2.5" aria-label="KRR Pulse 홈">
+          <img src="/favicon.svg" alt="" className="h-8 w-8 rounded-lg ring-1 ring-line sm:h-9 sm:w-9" />
+          <div className="leading-tight">
+            <div className="text-[15px] font-bold tracking-tight text-white sm:text-base">KRR Pulse</div>
+            <div className="hidden text-[11px] text-slate-500 sm:block">메시지 브로커 관제실</div>
+          </div>
+        </a>
+
+        <nav className="ml-4 hidden flex-1 items-center gap-1 md:flex" aria-label="실험 메뉴">
+          {ROUTES.map((r) => {
+            const active = r.id === route;
+            return (
+              <a
+                key={r.id}
+                href={r.hash}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                  active ? 'bg-elevated text-white' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
+                }`}
+              >
+                <span aria-hidden className="text-[13px]">{r.icon}</span>
+                {r.label}
+                {running.has(r.id) && (
+                  <span className="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-warning" aria-label="실행 중" />
+                )}
+                {active && <span className={`absolute inset-x-3 -bottom-[9px] h-0.5 rounded-full sm:-bottom-[13px] ${r.accent}`} aria-hidden />}
+              </a>
+            );
+          })}
+        </nav>
+
+        <div className="ml-auto flex items-center gap-2">
+          <ModeBadge state={state} />
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="hidden h-8 w-8 items-center justify-center rounded-lg border border-line text-slate-400 hover:border-line-focus hover:text-white sm:flex"
+            aria-label="GitHub 저장소"
+          >
+            <GitHubIcon />
+          </a>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+/** Mobile-only bottom tab bar. */
+export function BottomNav({ route, state }: { route: RouteId; state: ArenaState }) {
+  const running = runningRoutes(state);
+  return (
+    <nav
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+      aria-label="실험 메뉴"
+    >
+      <ul className="grid grid-cols-5">
+        {ROUTES.map((r) => {
+          const active = r.id === route;
+          return (
+            <li key={r.id}>
+              <a
+                href={r.hash}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${
+                  active ? 'text-white' : 'text-slate-500'
+                }`}
+              >
+                {active && <span className={`absolute inset-x-4 top-0 h-0.5 rounded-full ${r.accent}`} aria-hidden />}
+                <span className="relative text-lg leading-none" aria-hidden>
+                  {r.icon}
+                  {running.has(r.id) && (
+                    <span className="absolute -right-1.5 -top-0.5 h-2 w-2 animate-pulse-dot rounded-full bg-warning" />
+                  )}
+                </span>
+                {r.short}
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+export function SiteFooter({ state }: { state: ArenaState }) {
+  return (
+    <footer className="mt-10 border-t border-line">
+      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-8 text-sm sm:px-6 md:grid-cols-3">
+        <div>
+          <div className="flex items-center gap-2 font-semibold text-white">
+            <img src="/favicon.svg" alt="" className="h-6 w-6 rounded-md" /> KRR Pulse
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-slate-500">
+            Kafka · Redis Streams · RabbitMQ를 같은 부하에서 비교하고, 각 브로커의 설계상 강점을 직접 실행해 보는 포트폴리오 프로젝트입니다.
+          </p>
+        </div>
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">실험</div>
+          <ul className="mt-2 grid grid-cols-2 gap-1.5 text-slate-400">
+            {ROUTES.map((r) => (
+              <li key={r.id}>
+                <a href={r.hash} className="hover:text-white">
+                  {r.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">프로젝트</div>
+          <ul className="mt-2 space-y-1.5 text-slate-400">
+            <li>
+              <a href={REPO_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:text-white">
+                <GitHubIcon /> GitHub 저장소
+              </a>
+            </li>
+            <li className="text-xs text-slate-500">React · TypeScript · Vite · Tailwind CSS · Spring Boot</li>
+            <li className="text-xs text-slate-500">
+              {state.mode === 'DEMO' ? '현재 브라우저 내장 DEMO 엔진으로 동작 중' : '현재 LIVE 백엔드에 연결됨'}
+            </li>
+          </ul>
+        </div>
+      </div>
+    </footer>
+  );
+}
