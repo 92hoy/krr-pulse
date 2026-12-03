@@ -4,7 +4,7 @@
  * Runs entirely in the browser when no backend is reachable (e.g. the public
  * Cloudflare Pages build). It implements the same ArenaTransport contract as
  * the LIVE SSE transport and emits the exact same event envelopes, so every
- * interaction — race, Kafka replay, Redis spike, RabbitMQ DLQ — behaves the
+ * interaction — race, replay, spike, poison/DLQ on all three brokers — behaves the
  * same way in both modes.
  *
  * Timings and latencies are illustrative profiles, NOT measurements. Real
@@ -26,7 +26,7 @@ import {
   type MilestoneStage,
 } from '../types/brokerArena';
 
-type Channel = 'race' | 'kafka' | 'redis' | 'rabbit';
+type Channel = 'race' | 'replay' | 'spike' | 'poison';
 type Listener = (event: ArenaEvent) => void;
 
 const RACE_TICK_MS = 50;
@@ -90,16 +90,24 @@ const REASON_LABEL: Record<DlqReasonCode, string> = {
 
 const emptyBreakdown = (): Record<DlqReasonCode, number> => ({ NEGATIVE_QUANTITY: 0, PG_TIMEOUT: 0 });
 
+const emptyDlq = (): Record<BrokerId, { items: DlqItem[]; success: number }> => ({
+  KAFKA: { items: [], success: 0 },
+  REDIS_STREAMS: { items: [], success: 0 },
+  RABBITMQ: { items: [], success: 0 },
+});
+
+/** Redis keeps only this many race entries once the consumer group caught up. */
+export const REDIS_REPLAY_WINDOW = 1500;
+
 export class DemoSimulationEngine implements ArenaTransport {
   readonly mode = 'DEMO' as const;
 
   private listeners = new Set<Listener>();
-  private timers: Record<Channel, ReturnType<typeof setTimeout>[]> = { race: [], kafka: [], redis: [], rabbit: [] };
+  private timers: Record<Channel, ReturnType<typeof setTimeout>[]> = { race: [], replay: [], spike: [], poison: [] };
   private consumerDelayMs = 0;
 
-  // RabbitMQ state that survives between commands (the DLQ is durable).
-  private dlqItems: DlqItem[] = [];
-  private rabbitSuccess = 0;
+  // DLQ state survives between commands (dead letters are durable).
+  private dlq: Record<BrokerId, { items: DlqItem[]; success: number }> = emptyDlq();
   private replayRound = 0;
 
   subscribe(listener: Listener) {
@@ -233,86 +241,157 @@ export class DemoSimulationEngine implements ArenaTransport {
 
   async reset() {
     (Object.keys(this.timers) as Channel[]).forEach((c) => this.cancel(c));
-    this.dlqItems = [];
-    this.rabbitSuccess = 0;
+    this.dlq = emptyDlq();
     this.replayRound = 0;
     this.consumerDelayMs = 0;
     this.emit('RUN_RESET', 'reset', performance.now(), {});
   }
 
-  // ───────────────────────────── Kafka: offset replay ─────────────────────────────
+  // ───────────────────────────── Replay: re-read consumed orders ─────────────────────────────
 
-  async kafkaReplay({ fromOffset }: { fromOffset: number }) {
-    this.cancel('kafka');
+  /**
+   * Kafka keeps the whole log → full replay. Redis keeps a 1,500-entry window
+   * (trimmed once the group caught up) → partial. RabbitMQ deleted every
+   * message on ACK → nothing to replay.
+   */
+  async replay({ fromOffset }: { fromOffset: number }) {
+    this.cancel('replay');
     const runId = newRunId();
     const t0 = performance.now();
     const logEnd = 2000;
     const totalCount = Math.max(0, logEnd - fromOffset);
-    const durationSec = 2.6 * jitter(0.05);
 
-    this.every('kafka', SCENARIO_TICK_MS, () => {
+    const plans = [
+      { broker: 'KAFKA' as const, available: totalCount, durationSec: 2.2 * jitter(0.05), curve: kafkaCurve, firstOffset: fromOffset },
+      {
+        broker: 'REDIS_STREAMS' as const,
+        available: Math.min(totalCount, REDIS_REPLAY_WINDOW),
+        durationSec: 0.9 * jitter(0.05),
+        curve: (x: number) => x,
+        firstOffset: Math.max(fromOffset, logEnd - REDIS_REPLAY_WINDOW),
+      },
+      { broker: 'RABBITMQ' as const, available: 0, durationSec: 0.35, curve: (x: number) => x, firstOffset: fromOffset },
+    ].map((p) => ({ ...p, done: false }));
+
+    const NOTE: Record<BrokerId, (p: { available: number }) => string> = {
+      KAFKA: () => `새 컨슈머 그룹이 오프셋 #${fmtInt(fromOffset)}로 seek → 로그 전체 재소비 (기존 그룹 커밋은 유지)`,
+      REDIS_STREAMS: (p) =>
+        `보존 윈도우(MAXLEN ${fmtInt(REDIS_REPLAY_WINDOW)})에 남은 ${fmtInt(p.available)}건만 XRANGE로 재처리 · 오래된 ${fmtInt(totalCount - p.available)}건은 이미 트리밍됨`,
+      RABBITMQ: () => 'ACK된 메시지는 큐에서 즉시 삭제되어 다시 읽을 수 없음 (재처리하려면 별도 저장소 필요)',
+    };
+
+    this.every('replay', SCENARIO_TICK_MS, () => {
       const t = (performance.now() - t0) / 1000;
-      const x = clamp01(t / durationSec);
-      const processedCount = x >= 1 ? totalCount : Math.round(totalCount * kafkaCurve(x));
-      this.emit('KAFKA_REPLAY_PROGRESS', runId, t0, {
-        fromOffset,
-        currentOffset: fromOffset + processedCount,
-        processedCount,
-        totalCount,
-      });
-      if (x >= 1) {
-        this.cancel('kafka');
-        this.emit('KAFKA_REPLAY_COMPLETED', runId, t0, { fromOffset, totalCount, durationSec: round2(t) });
+      for (const p of plans) {
+        if (p.done) continue;
+        const x = clamp01(t / p.durationSec);
+        const processedCount = x >= 1 ? p.available : Math.round(p.available * p.curve(x));
+        const supported = p.available > 0;
+        this.emit('REPLAY_PROGRESS', runId, t0, {
+          broker: p.broker,
+          fromOffset,
+          currentOffset: p.firstOffset + processedCount,
+          processedCount,
+          totalCount,
+          availableCount: p.available,
+          supported,
+        });
+        if (x >= 1) {
+          p.done = true;
+          const durationSec = round2(t);
+          this.emit('REPLAY_COMPLETED', runId, t0, {
+            broker: p.broker,
+            fromOffset,
+            totalCount,
+            processedCount,
+            availableCount: p.available,
+            durationSec,
+            avgTps: processedCount ? Math.round(processedCount / t) : 0,
+            supported,
+            note: NOTE[p.broker](p),
+            feedMessage: `[${BROKER_META[p.broker].short}] ${fmtInt(processedCount)} / ${fmtInt(totalCount)}건 재처리`,
+          });
+        }
       }
+      if (plans.every((p) => p.done)) this.cancel('replay');
     });
 
     return { runId };
   }
 
-  // ───────────────────────────── Redis: latency spike ─────────────────────────────
+  // ───────────────────────────── Spike: 10,000-message burst ─────────────────────────────
 
-  async redisSpike({ count }: { count: number }) {
-    this.cancel('redis');
+  async spike({ count }: { count: number }) {
+    this.cancel('spike');
     const runId = newRunId();
     const t0 = performance.now();
-    const maxLen = 5000;
-    const produceSec = 0.75 * jitter(0.05);
-    const consumeSec = 0.95 * jitter(0.05);
-    const finalAvg = 0.42 * jitter(0.08);
-    const finalP99 = 1.15 * jitter(0.08);
 
-    this.every('redis', SCENARIO_TICK_MS, () => {
+    const plans = [
+      { broker: 'KAFKA' as const, produceSec: 0.9, consumeSec: 1.35, avg: 6.8, p99: 24.5, maxLen: null as number | null },
+      { broker: 'REDIS_STREAMS' as const, produceSec: 0.75, consumeSec: 0.95, avg: 0.42, p99: 1.15, maxLen: 5000 as number | null },
+      { broker: 'RABBITMQ' as const, produceSec: 1.1, consumeSec: 1.9, avg: 13.6, p99: 47.2, maxLen: 5000 as number | null },
+    ].map((p) => ({
+      ...p,
+      produceSec: p.produceSec * jitter(0.05),
+      consumeSec: p.consumeSec * jitter(0.05),
+      avg: p.avg * jitter(0.08),
+      p99: p.p99 * jitter(0.08),
+      done: false,
+    }));
+
+    this.every('spike', SCENARIO_TICK_MS, () => {
       const t = (performance.now() - t0) / 1000;
-      const added = Math.round(count * clamp01(t / produceSec));
-      const processedCount = Math.min(added, Math.round(count * clamp01((t - 0.04) / consumeSec)));
-      const done = processedCount >= count;
-      const warm = 1 - clamp01(t / consumeSec);
-      const avg = done ? finalAvg : finalAvg * (1 + 0.35 * warm) * jitter(0.04);
-      const p99 = done ? finalP99 : finalP99 * (1 + 0.5 * warm) * jitter(0.06);
-      const payload = {
-        count,
-        processedCount,
-        streamLength: Math.min(added, maxLen),
-        maxLen,
-        trimmedCount: Math.max(0, added - maxLen),
-        avgLatencyMs: round2(avg),
-        p99LatencyMs: round2(p99),
-      };
-      this.emit('REDIS_SPIKE_PROGRESS', runId, t0, payload);
-      if (done) {
-        this.cancel('redis');
-        const { processedCount: _p, ...rest } = payload;
-        void _p;
-        this.emit('REDIS_SPIKE_COMPLETED', runId, t0, rest);
+      for (const p of plans) {
+        if (p.done) continue;
+        const publishedCount = Math.round(count * clamp01(t / p.produceSec));
+        const processedCount = Math.min(publishedCount, Math.round(count * clamp01((t - 0.04) / p.consumeSec)));
+        const done = processedCount >= count;
+        const warm = 1 - clamp01(t / p.consumeSec);
+        const avg = done ? p.avg : p.avg * (1 + 0.35 * warm) * jitter(0.04);
+        const p99 = done ? p.p99 : p.p99 * (1 + 0.5 * warm) * jitter(0.06);
+
+        // What the broker still stores right now.
+        let retainedCount: number;
+        let trimmedCount = 0;
+        if (p.broker === 'KAFKA') {
+          retainedCount = publishedCount; // append-only log keeps everything
+        } else if (p.broker === 'REDIS_STREAMS') {
+          retainedCount = Math.min(publishedCount, p.maxLen!);
+          trimmedCount = Math.max(0, publishedCount - p.maxLen!);
+        } else {
+          retainedCount = publishedCount - processedCount; // queue depth; acked = deleted
+        }
+
+        const payload = {
+          broker: p.broker,
+          count,
+          publishedCount,
+          processedCount,
+          retainedCount,
+          maxLen: p.maxLen,
+          trimmedCount,
+          avgLatencyMs: round2(avg),
+          p99LatencyMs: round2(p99),
+        };
+        this.emit('SPIKE_PROGRESS', runId, t0, payload);
+        if (done) {
+          p.done = true;
+          this.emit('SPIKE_COMPLETED', runId, t0, {
+            ...payload,
+            durationMs: Math.round(t * 1000),
+            feedMessage: `[${BROKER_META[p.broker].short}] ${fmtInt(count)}건 소진 · p99 ${payload.p99LatencyMs.toFixed(2)}ms`,
+          });
+        }
       }
+      if (plans.every((p) => p.done)) this.cancel('spike');
     });
 
     return { runId };
   }
 
-  // ───────────────────────────── RabbitMQ: poison → DLQ ─────────────────────────────
+  // ───────────────────────────── Poison → dead letters ─────────────────────────────
 
-  private buildPoisonItems(badCount: number, goodCount: number) {
+  private buildPoisonOrders(badCount: number, goodCount: number) {
     const total = badCount + goodCount;
     const negCount = Math.round(badCount * 0.56);
     const badIdx = shuffle(Array.from({ length: total }, (_, i) => i))
@@ -322,163 +401,200 @@ export class DemoSimulationEngine implements ArenaTransport {
       ...Array<DlqReasonCode>(negCount).fill('NEGATIVE_QUANTITY'),
       ...Array<DlqReasonCode>(badCount - negCount).fill('PG_TIMEOUT'),
     ]);
-
     return badIdx.map((idx, i) => {
       const reasonCode = reasons[i];
       const orderNo = 1000 + idx;
       const product = PRODUCTS[Math.floor(Math.random() * PRODUCTS.length)];
       const quantity = reasonCode === 'NEGATIVE_QUANTITY' ? -1 - Math.floor(Math.random() * 4) : 1 + Math.floor(Math.random() * 3);
       return {
-        arrivalSec: (1.2 * idx) / total,
-        item: {
-          dlqId: `dlq_ord_${orderNo}`,
+        idx,
+        arrivalFrac: idx / total,
+        reasonCode,
+        orderNo,
+        errorMessage:
+          reasonCode === 'NEGATIVE_QUANTITY'
+            ? `Order quantity must be greater than 0 (received: ${quantity})`
+            : 'PG approval timed out after 3,000ms (gateway: mock-pg)',
+        rawPayload: {
           orderId: `ORD-${orderNo}`,
-          status: 'QUARANTINED' as const,
-          reasonCode,
-          reasonLabel: REASON_LABEL[reasonCode],
-          errorMessage:
-            reasonCode === 'NEGATIVE_QUANTITY'
-              ? `Order quantity must be greater than 0 (received: ${quantity})`
-              : 'PG approval timed out after 3,000ms (gateway: mock-pg)',
-          retryCount: 3,
-          maxRetry: 3,
-          quarantinedAt: '',
-          rawPayload: {
-            orderId: `ORD-${orderNo}`,
-            userId: `user_${String(1000 + Math.floor(Math.random() * 9000))}`,
-            productId: product.id,
-            quantity,
-            amount: quantity * product.price,
-            paymentMethod: reasonCode === 'PG_TIMEOUT' ? 'CARD' : 'POINT',
-          },
-          headers: {
-            'x-death': [
-              {
-                count: 3,
-                reason: 'rejected',
-                queue: 'orders.main',
-                exchange: 'orders.exchange',
-                'routing-keys': ['order.created'],
-              },
-            ],
-            'x-first-death-reason': 'rejected',
-            'x-first-death-queue': 'orders.main',
-          },
-        } satisfies DlqItem,
+          userId: `user_${String(1000 + Math.floor(Math.random() * 9000))}`,
+          productId: product.id,
+          quantity,
+          amount: quantity * product.price,
+          paymentMethod: reasonCode === 'PG_TIMEOUT' ? 'CARD' : 'POINT',
+        },
       };
     });
   }
 
-  async rabbitPoison({ badCount, goodCount }: { badCount: number; goodCount: number }) {
-    this.cancel('rabbit');
+  private dlqHeaders(broker: BrokerId, o: { idx: number; errorMessage: string }): Record<string, unknown> {
+    switch (broker) {
+      case 'KAFKA':
+        return {
+          'kafka_dlt-original-topic': 'orders',
+          'kafka_dlt-original-partition': o.idx % 3,
+          'kafka_dlt-original-offset': Math.floor(o.idx / 3),
+          'kafka_dlt-exception-message': o.errorMessage,
+          'retry-path': ['orders-retry-0', 'orders-retry-1', 'orders-retry-2', 'orders-dlt'],
+        };
+      case 'REDIS_STREAMS':
+        return {
+          stream: 'orders:stream',
+          group: 'order-workers',
+          'delivery-count': 4,
+          'reclaimed-by': 'XAUTOCLAIM min-idle 300ms',
+          'dead-letter-stream': 'orders:dlq',
+        };
+      case 'RABBITMQ':
+        return {
+          'x-death': [{ count: 3, reason: 'rejected', queue: 'orders.main', exchange: 'orders.exchange', 'routing-keys': ['order.created'] }],
+          'x-first-death-reason': 'rejected',
+          'x-first-death-queue': 'orders.main',
+        };
+    }
+  }
+
+  async poison({ badCount, goodCount }: { badCount: number; goodCount: number }) {
+    this.cancel('poison');
     const runId = newRunId();
     const t0 = performance.now();
-    this.dlqItems = [];
-    this.rabbitSuccess = 0;
+    this.dlq = emptyDlq();
     this.replayRound = 0;
 
-    // Retry backoff: 1st +0.35s, 2nd +0.8s, 3rd +1.5s → dead-lettered.
-    const DEAD_AFTER = 1.5;
-    const poison = this.buildPoisonItems(badCount, goodCount);
-    const quarantined = new Set<string>();
+    const orders = this.buildPoisonOrders(badCount, goodCount);
+    // How each broker gets a poison message out of the way:
+    //  Kafka    – non-blocking retry topics, then the dead-letter topic
+    //  Redis    – stays in the PEL until XAUTOCLAIM sees delivery-count > 3
+    //  RabbitMQ – nack(requeue=false) ×3 → DLX → orders.dlq
+    const plans = (
+      [
+        { broker: 'KAFKA', publishSec: 1.0, deadAfter: 1.8 },
+        { broker: 'REDIS_STREAMS', publishSec: 0.8, deadAfter: 1.3 },
+        { broker: 'RABBITMQ', publishSec: 1.2, deadAfter: 1.5 },
+      ] as const
+    ).map((p) => ({ ...p, quarantined: new Map<number, string>(), done: false }));
 
-    this.every('rabbit', 100, () => {
+    this.every('poison', 100, () => {
       const t = (performance.now() - t0) / 1000;
-      const successCount = Math.round(goodCount * clamp01(t / 1.2));
-      const breakdown = emptyBreakdown();
-      let retryingCount = 0;
-      for (const p of poison) {
-        if (t >= p.arrivalSec + DEAD_AFTER) {
-          if (!quarantined.has(p.item.dlqId)) {
-            quarantined.add(p.item.dlqId);
-            p.item.quarantinedAt = new Date().toISOString();
+      for (const p of plans) {
+        if (p.done) continue;
+        const successCount = Math.round(goodCount * clamp01(t / p.publishSec));
+        const breakdown = emptyBreakdown();
+        let retryingCount = 0;
+        for (const o of orders) {
+          const arrival = o.arrivalFrac * p.publishSec;
+          if (t >= arrival + p.deadAfter) {
+            if (!p.quarantined.has(o.idx)) p.quarantined.set(o.idx, new Date().toISOString());
+            breakdown[o.reasonCode] += 1;
+          } else if (t >= arrival) {
+            retryingCount += 1;
           }
-          breakdown[p.item.reasonCode] += 1;
-        } else if (t >= p.arrivalSec) {
-          retryingCount += 1;
+        }
+        const summary: DlqSummary = { successCount, retryingCount, dlqCount: p.quarantined.size, reasonBreakdown: breakdown };
+
+        if (p.quarantined.size === badCount && successCount === goodCount) {
+          p.done = true;
+          const items: DlqItem[] = orders.map((o) => ({
+            dlqId: `dlq_${p.broker.toLowerCase()}_${o.orderNo}`,
+            orderId: `ORD-${o.orderNo}`,
+            status: 'QUARANTINED',
+            reasonCode: o.reasonCode,
+            reasonLabel: REASON_LABEL[o.reasonCode],
+            errorMessage: o.errorMessage,
+            retryCount: 3,
+            maxRetry: 3,
+            quarantinedAt: p.quarantined.get(o.idx)!,
+            rawPayload: o.rawPayload,
+            headers: this.dlqHeaders(p.broker, o),
+          }));
+          this.dlq[p.broker] = { items, success: successCount };
+          this.emit('DLQ_QUARANTINED', runId, t0, { broker: p.broker, summary, items });
+        } else {
+          this.emit('DLQ_RETRY_PROGRESS', runId, t0, { broker: p.broker, summary });
         }
       }
-      const summary: DlqSummary = { successCount, retryingCount, dlqCount: quarantined.size, reasonBreakdown: breakdown };
-
-      if (quarantined.size === badCount && successCount === goodCount) {
-        this.cancel('rabbit');
-        this.rabbitSuccess = successCount;
-        this.dlqItems = poison.map((p) => p.item);
-        this.emit('DLQ_QUARANTINED', runId, t0, { broker: 'RABBITMQ', summary, items: this.dlqItems });
-      } else {
-        this.emit('DLQ_RETRY_PROGRESS', runId, t0, { summary });
-      }
+      if (plans.every((p) => p.done)) this.cancel('poison');
     });
 
     return { runId };
   }
 
-  async rabbitDlqReplay() {
-    this.cancel('rabbit');
+  async dlqReplay() {
+    this.cancel('poison');
     const runId = newRunId();
     const t0 = performance.now();
-    const items = [...this.dlqItems];
     this.replayRound += 1;
     const firstRound = this.replayRound === 1;
 
-    // First replay: negative quantities are sanitized and recovered; the PG
-    // gateway is still flaky for the last 3 timeouts. A later replay clears them.
-    const pgItems = items.filter((i) => i.reasonCode === 'PG_TIMEOUT');
-    const stillFailingIds = new Set(firstRound ? pgItems.slice(-3).map((i) => i.dlqId) : []);
-    const durationSec = 1.4 * jitter(0.05);
-    const baseSuccess = this.rabbitSuccess;
+    const RECOVER_NOTE: Record<BrokerId, Record<DlqReasonCode, string>> = {
+      KAFKA: {
+        NEGATIVE_QUANTITY: 'Sanitized quantity to 1 and re-published from orders-dlt to orders',
+        PG_TIMEOUT: 'PG approval succeeded after re-publishing from orders-dlt',
+      },
+      REDIS_STREAMS: {
+        NEGATIVE_QUANTITY: 'Sanitized quantity to 1, XADD back to orders:stream, XDEL from orders:dlq',
+        PG_TIMEOUT: 'PG approval succeeded after XADD back to orders:stream',
+      },
+      RABBITMQ: {
+        NEGATIVE_QUANTITY: 'Sanitized quantity to 1 and re-published to main queue',
+        PG_TIMEOUT: 'PG approval succeeded on re-publish',
+      },
+    };
 
-    this.every('rabbit', 100, () => {
-      const t = (performance.now() - t0) / 1000;
-      const x = clamp01(t / durationSec);
-      const handled = Math.round(items.length * x);
-      const recoveredSoFar = items.slice(0, handled).filter((i) => !stillFailingIds.has(i.dlqId)).length;
-
-      if (x < 1) {
-        const breakdown = emptyBreakdown();
-        items.slice(handled).forEach((i) => (breakdown[i.reasonCode] += 1));
-        this.emit('DLQ_RETRY_PROGRESS', runId, t0, {
-          summary: {
-            successCount: baseSuccess + recoveredSoFar,
-            retryingCount: items.length - handled,
-            dlqCount: items.length - handled,
-            reasonBreakdown: breakdown,
-          },
-        });
-        return;
-      }
-
-      this.cancel('rabbit');
-      const now = new Date().toISOString();
-      const results: DlqReplayResult[] = items.map((i) =>
-        stillFailingIds.has(i.dlqId)
-          ? { dlqId: i.dlqId, orderId: i.orderId, status: 'STILL_FAILED', note: 'PG gateway still timing out — kept in DLQ for a later replay' }
-          : {
-              dlqId: i.dlqId,
-              orderId: i.orderId,
-              status: 'RECOVERED',
-              recoveredAt: now,
-              note:
-                i.reasonCode === 'NEGATIVE_QUANTITY'
-                  ? 'Sanitized quantity to 1 and re-published to main queue'
-                  : 'PG approval succeeded on re-publish',
-            },
+    const plans = BROKERS.map((broker) => {
+      const items = [...this.dlq[broker].items];
+      // The PG gateway is still flaky for the last 3 timeouts on the first replay.
+      const failing = new Set(
+        firstRound ? items.filter((i) => i.reasonCode === 'PG_TIMEOUT').slice(-3).map((i) => i.orderId) : [],
       );
-      const recoveredCount = results.filter((r) => r.status === 'RECOVERED').length;
-      this.dlqItems = items.filter((i) => stillFailingIds.has(i.dlqId));
-      this.rabbitSuccess = baseSuccess + recoveredCount;
-      const breakdown = emptyBreakdown();
-      this.dlqItems.forEach((i) => (breakdown[i.reasonCode] += 1));
+      return { broker, items, failing, base: this.dlq[broker].success, durationSec: 1.2 * jitter(0.1), done: items.length === 0 };
+    });
 
-      this.emit('DLQ_REPLAY_COMPLETED', runId, t0, {
-        replayId: newId('replay'),
-        totalCount: items.length,
-        recoveredCount,
-        stillFailedCount: items.length - recoveredCount,
-        remainingDlqCount: this.dlqItems.length,
-        summary: { successCount: this.rabbitSuccess, retryingCount: 0, dlqCount: this.dlqItems.length, reasonBreakdown: breakdown },
-        results,
-      });
+    this.every('poison', 100, () => {
+      const t = (performance.now() - t0) / 1000;
+      for (const p of plans) {
+        if (p.done) continue;
+        const x = clamp01(t / p.durationSec);
+        const handled = Math.round(p.items.length * x);
+        if (x < 1) {
+          const breakdown = emptyBreakdown();
+          p.items.slice(handled).forEach((i) => (breakdown[i.reasonCode] += 1));
+          const recovered = p.items.slice(0, handled).filter((i) => !p.failing.has(i.orderId)).length;
+          this.emit('DLQ_RETRY_PROGRESS', runId, t0, {
+            broker: p.broker,
+            summary: {
+              successCount: p.base + recovered,
+              retryingCount: p.items.length - handled,
+              dlqCount: p.items.length - handled,
+              reasonBreakdown: breakdown,
+            },
+          });
+          continue;
+        }
+        p.done = true;
+        const now = new Date().toISOString();
+        const results: DlqReplayResult[] = p.items.map((i) =>
+          p.failing.has(i.orderId)
+            ? { dlqId: i.dlqId, orderId: i.orderId, status: 'STILL_FAILED', note: 'PG gateway still timing out — kept in the dead-letter store' }
+            : { dlqId: i.dlqId, orderId: i.orderId, status: 'RECOVERED', recoveredAt: now, note: RECOVER_NOTE[p.broker][i.reasonCode] },
+        );
+        const recoveredCount = results.filter((r) => r.status === 'RECOVERED').length;
+        const remaining = p.items.filter((i) => p.failing.has(i.orderId));
+        this.dlq[p.broker] = { items: remaining, success: p.base + recoveredCount };
+        const breakdown = emptyBreakdown();
+        remaining.forEach((i) => (breakdown[i.reasonCode] += 1));
+        this.emit('DLQ_REPLAY_COMPLETED', runId, t0, {
+          broker: p.broker,
+          replayId: newId('replay'),
+          totalCount: p.items.length,
+          recoveredCount,
+          stillFailedCount: p.items.length - recoveredCount,
+          remainingDlqCount: remaining.length,
+          summary: { successCount: p.base + recoveredCount, retryingCount: 0, dlqCount: remaining.length, reasonBreakdown: breakdown },
+          results,
+        });
+      }
+      if (plans.every((p) => p.done)) this.cancel('poison');
     });
 
     return { runId };
