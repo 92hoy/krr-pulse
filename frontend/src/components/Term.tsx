@@ -1,0 +1,120 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { GLOSSARY, type GlossaryKey } from '../content/glossary';
+
+const OPEN_EVENT = 'krr:term-open';
+const WIDTH = 264;
+const canHover = () => typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+/**
+ * A jargon label with a plain-language tooltip. Hover shows it on desktop;
+ * click / tap pins it (works on touch). Outside tap or Escape closes it.
+ */
+export function Term({ k, children, className = '' }: { k: GlossaryKey; children?: ReactNode; className?: string }) {
+  const entry = GLOSSARY[k];
+  const id = useId();
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number; arrow: number; above: boolean } | null>(null);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setPinned(false);
+  }, []);
+
+  const show = useCallback(() => {
+    window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: id }));
+    setOpen(true);
+  }, [id]);
+
+  const place = useCallback(() => {
+    const btn = btnRef.current;
+    if (!btn) return;
+    const r = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const width = Math.min(WIDTH, vw - 16);
+    const center = r.left + r.width / 2;
+    const left = Math.max(8, Math.min(vw - width - 8, center - width / 2));
+    const popH = popRef.current?.offsetHeight ?? 110;
+    const above = r.bottom + popH + 12 > window.innerHeight && r.top - popH - 12 > 0;
+    setPos({ top: above ? r.top - popH - 8 : r.bottom + 8, left, arrow: center - left, above });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [open, place]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onOther = (e: Event) => (e as CustomEvent<string>).detail !== id && close();
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!btnRef.current?.contains(t) && !popRef.current?.contains(t)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        close();
+        btnRef.current?.focus();
+      }
+    };
+    window.addEventListener(OPEN_EVENT, onOther);
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener(OPEN_EVENT, onOther);
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [open, id, close, place]);
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        aria-expanded={open}
+        aria-describedby={open ? id : undefined}
+        onMouseEnter={() => canHover() && show()}
+        onMouseLeave={() => canHover() && !pinned && setOpen(false)}
+        onFocus={() => canHover() && show()}
+        onBlur={() => !pinned && setOpen(false)}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (pinned) return close();
+          setPinned(true);
+          show();
+        }}
+        className={`cursor-help underline decoration-slate-500 decoration-dotted underline-offset-[3px] hover:decoration-slate-300 focus-visible:rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus ${className}`}
+      >
+        {children ?? entry.term}
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={popRef}
+            id={id}
+            role="tooltip"
+            style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, width: Math.min(WIDTH, window.innerWidth - 16) }}
+            className="fixed z-[60] animate-feed-in rounded-xl border border-line-focus bg-elevated px-3.5 py-3 text-left font-sans text-xs normal-case leading-relaxed tracking-normal text-slate-300 shadow-2xl shadow-black/50"
+          >
+            {pos && (
+              <span
+                aria-hidden
+                className={`absolute h-2.5 w-2.5 rotate-45 border-line-focus bg-elevated ${pos.above ? '-bottom-[6px] border-b border-r' : '-top-[6px] border-l border-t'}`}
+                style={{ left: Math.max(10, Math.min(pos.arrow - 5, WIDTH - 20)) }}
+              />
+            )}
+            <div className="mb-1 text-[13px] font-semibold text-white">{entry.term}</div>
+            {entry.body}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}

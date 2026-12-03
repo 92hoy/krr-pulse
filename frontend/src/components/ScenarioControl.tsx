@@ -15,7 +15,7 @@ export function ScenarioControl({
   children,
 }: {
   title: string;
-  description: string;
+  description: ReactNode;
   phase: ScenarioPhase;
   children: ReactNode;
 }) {

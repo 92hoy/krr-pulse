@@ -6,6 +6,7 @@ import { useHashRoute } from './lib/routes';
 import { IsolationPage, RacePage, ReplayPage, SpikePage } from './pages/ExperimentPages';
 import type { BrokerId } from './types/brokerArena';
 import { OverviewPage } from './pages/OverviewPage';
+import { CodePage } from './pages/CodePage';
 
 export default function App() {
   const { state, actions } = useBrokerArena();
@@ -43,6 +44,7 @@ export default function App() {
         {route === 'race' && <RacePage state={state} actions={actions} />}
         {route === 'replay' && <ReplayPage state={state} actions={actions} />}
         {route === 'spike' && <SpikePage state={state} actions={actions} />}
+        {route === 'code' && <CodePage />}
         {route === 'isolation' && <IsolationPage state={state} actions={actions} onOpenDlq={openDlq} />}
       </main>
 

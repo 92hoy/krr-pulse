@@ -1,31 +1,48 @@
 import { useEffect, useState } from 'react';
 
-export type RouteId = 'overview' | 'race' | 'replay' | 'spike' | 'isolation';
+/** Leaf pages. The four experiments live under the "실험" tab (#/lab/…). */
+export type RouteId = 'overview' | 'race' | 'replay' | 'spike' | 'isolation' | 'code';
+export type SectionId = 'overview' | 'lab' | 'code';
 
 export interface RouteDef {
   id: RouteId;
   hash: string;
   label: string;
   short: string;
-  /** Tailwind classes for the active indicator */
-  accent: string;
 }
 
-const TRIO = 'bg-gradient-to-r from-kafka via-redis to-rabbit';
+export interface SectionDef {
+  id: SectionId;
+  hash: string;
+  label: string;
+}
 
-export const ROUTES: RouteDef[] = [
-  { id: 'overview', hash: '#/', label: '개요', short: '개요', accent: 'bg-slate-300' },
-  { id: 'race', hash: '#/race', label: '처리량 레이스', short: '레이스', accent: TRIO },
-  { id: 'replay', hash: '#/replay', label: '재처리', short: '재처리', accent: TRIO },
-  { id: 'spike', hash: '#/spike', label: '트래픽 스파이크', short: '스파이크', accent: TRIO },
-  { id: 'isolation', hash: '#/isolation', label: '장애 격리', short: '장애 격리', accent: TRIO },
+export const SECTIONS: SectionDef[] = [
+  { id: 'overview', hash: '#/', label: '개요' },
+  { id: 'lab', hash: '#/lab/race', label: '실험' },
+  { id: 'code', hash: '#/code', label: '코드' },
 ];
 
+export const LAB_ROUTES: RouteDef[] = [
+  { id: 'race', hash: '#/lab/race', label: '처리량 레이스', short: '레이스' },
+  { id: 'replay', hash: '#/lab/replay', label: '재처리', short: '재처리' },
+  { id: 'spike', hash: '#/lab/spike', label: '트래픽 스파이크', short: '스파이크' },
+  { id: 'isolation', hash: '#/lab/isolation', label: '장애 격리', short: '장애 격리' },
+];
+
+export const sectionOf = (r: RouteId): SectionId => (r === 'overview' || r === 'code' ? r : 'lab');
+
+const LAB_IDS = LAB_ROUTES.map((r) => r.id);
 const LEGACY: Record<string, RouteId> = { kafka: 'replay', redis: 'spike', rabbitmq: 'isolation' };
 
 const fromHash = (hash: string): RouteId => {
-  const id = hash.replace(/^#\/?/, '').split(/[?/]/)[0];
-  return (ROUTES.find((r) => r.id === id)?.id ?? LEGACY[id] ?? 'overview') as RouteId;
+  const parts = hash.replace(/^#\/?/, '').split(/[?/]/).filter(Boolean);
+  const [head, sub] = parts;
+  if (!head) return 'overview';
+  if (head === 'code') return 'code';
+  if (head === 'lab') return (LAB_IDS.find((id) => id === sub) ?? 'race') as RouteId;
+  if (LAB_IDS.includes(head as RouteId)) return head as RouteId; // old #/race links
+  return LEGACY[head] ?? 'overview';
 };
 
 /** Hash routing: no router dependency and works on any static host. */

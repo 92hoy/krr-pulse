@@ -6,6 +6,7 @@ import { BROKERS, type ReplayLaneState, type ScenarioState } from '../../types/b
 import { BrokerBadge } from '../icons';
 import { LaneHeader, ScenarioControl, phaseOf } from '../ScenarioControl';
 import { Button } from '../ui';
+import { Term } from '../Term';
 
 const HATCH = 'bg-[repeating-linear-gradient(135deg,rgb(244_63_94/0.28)_0_5px,transparent_5px_11px)]';
 
@@ -81,7 +82,11 @@ export function ReplayComparison({ replay, onReplay }: { replay: ScenarioState<R
     <>
       <ScenarioControl
         title="재처리 컨트롤"
-        description="레이스로 이미 소비한 주문 2,000건을 오프셋 #0부터 다시 읽도록 세 브로커에 요청합니다."
+        description={
+          <>
+            레이스로 이미 소비한 주문 2,000건을 <Term k="OFFSET">offset</Term> #0부터 다시 읽도록 세 브로커에 요청합니다.
+          </>
+        }
         phase={phase}
       >
         <Button variant="primary" onClick={onReplay} disabled={phase === 'RUNNING'} className="px-5">

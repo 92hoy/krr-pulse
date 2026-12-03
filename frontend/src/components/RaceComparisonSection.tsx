@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import { BrokerBadge, BrokerLogo } from './icons';
+import { Term } from './Term';
+import type { GlossaryKey } from '../content/glossary';
 import { fmtInt, fmtSec } from '../lib/format';
-import { BROKERS, type ArenaState, type FeedItem, type LaneState } from '../types/brokerArena';
+import { BROKERS, type ArenaState, type BrokerId, type FeedItem, type LaneState } from '../types/brokerArena';
 
 const MEDAL = ['🥇', '🥈', '🥉'];
+const BACKLOG_TERM: Record<BrokerId, GlossaryKey> = { KAFKA: 'LAG', REDIS_STREAMS: 'PEL', RABBITMQ: 'QUEUE' };
 
 function RaceLane({ lane, running }: { lane: LaneState; running: boolean }) {
   const meta = BROKER_META[lane.broker];
@@ -53,11 +56,15 @@ function RaceLane({ lane, running }: { lane: LaneState; running: boolean }) {
           </div>
         </div>
         <div>
-          <div className="text-[11px] uppercase tracking-wider text-slate-500">{done ? 'Avg TPS' : 'TPS'}</div>
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">
+            <Term k={done ? 'AVG_TPS' : 'TPS'}>{done ? 'Avg TPS' : 'TPS'}</Term>
+          </div>
           <div className={`font-semibold ${tone.text}`}>{fmtInt(lane.currentTps)}</div>
         </div>
         <div>
-          <div className="text-[11px] uppercase tracking-wider text-slate-500">{meta.backlogShort}</div>
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">
+            <Term k={BACKLOG_TERM[lane.broker]}>{meta.backlogShort}</Term>
+          </div>
           <div className={`font-semibold ${lane.backlogCount > 300 ? 'text-warning' : 'text-slate-100'}`}>
             {done ? '🏁' : fmtInt(lane.backlogCount)}
           </div>
@@ -133,8 +140,12 @@ function ResultBoard({ state }: { state: ArenaState }) {
               <th className="pb-2 font-medium">순위</th>
               <th className="pb-2 font-medium">브로커</th>
               <th className="pb-2 text-right font-medium">완주</th>
-              <th className="pb-2 text-right font-medium">Avg TPS</th>
-              <th className="pb-2 text-right font-medium">p95</th>
+              <th className="pb-2 text-right font-medium">
+                <Term k="AVG_TPS">Avg TPS</Term>
+              </th>
+              <th className="pb-2 text-right font-medium">
+                <Term k="P95">p95</Term>
+              </th>
             </tr>
           </thead>
           <tbody className="num">
@@ -157,7 +168,7 @@ function ResultBoard({ state }: { state: ArenaState }) {
 export function RaceComparisonSection({ state }: { state: ArenaState }) {
   const running = state.raceStatus === 'RUNNING';
   return (
-    <section id="race-board" className="card scroll-mt-20 p-4 sm:p-6" aria-labelledby="race-title">
+    <section id="race-board" className="card scroll-mt-32 p-4 sm:p-6" aria-labelledby="race-title">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 id="race-title" className="text-lg font-semibold text-white">
@@ -167,7 +178,9 @@ export function RaceComparisonSection({ state }: { state: ArenaState }) {
             같은 2,000건 주문을 세 브로커에 동시에 발행하고, 컨슈머가 모두 소진할 때까지의 처리량과 백로그를 비교합니다.
           </p>
         </div>
-        <span className="hidden text-xs text-slate-500 sm:inline">Lag = 컨슈머 그룹 지연 · PEL = 미확인 Pending · Q = 큐 적재량</span>
+        <span className="text-xs text-slate-500">
+          용어: <Term k="BACKLOG">백로그</Term> · <Term k="LAG">Lag</Term> · <Term k="PEL">PEL</Term> · <Term k="QUEUE">Q</Term> · <Term k="TPS">TPS</Term>
+        </span>
       </div>
 
       <div className="mt-3 divide-y divide-line">

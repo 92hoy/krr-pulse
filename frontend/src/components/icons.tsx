@@ -1,7 +1,7 @@
 import { siApachekafka, siRabbitmq, siRedis } from 'simple-icons';
-import { Gauge, History, LayoutDashboard, ShieldAlert, Zap, type LucideIcon } from 'lucide-react';
+import { CodeXml, FlaskConical, Gauge, History, LayoutDashboard, ShieldAlert, Zap, type LucideIcon } from 'lucide-react';
 import { BROKER_TONE } from '../lib/brokers';
-import type { RouteId } from '../lib/routes';
+import type { RouteId, SectionId } from '../lib/routes';
 import type { BrokerId } from '../types/brokerArena';
 
 const LOGO_PATH: Record<BrokerId, { path: string; title: string }> = {
@@ -37,15 +37,17 @@ export function BrokerBadge({ broker, size = 'md' }: { broker: BrokerId; size?: 
   );
 }
 
-export const ROUTE_ICON: Record<RouteId, LucideIcon> = {
+export const ROUTE_ICON: Record<RouteId | SectionId, LucideIcon> = {
   overview: LayoutDashboard,
+  lab: FlaskConical,
+  code: CodeXml,
   race: Gauge,
   replay: History,
   spike: Zap,
   isolation: ShieldAlert,
 };
 
-export function RouteIcon({ route, className = 'h-4 w-4' }: { route: RouteId; className?: string }) {
+export function RouteIcon({ route, className = 'h-4 w-4' }: { route: RouteId | SectionId; className?: string }) {
   const Icon = ROUTE_ICON[route];
   return <Icon className={className} strokeWidth={2} aria-hidden />;
 }

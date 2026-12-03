@@ -1,9 +1,10 @@
-import { ROUTES, type RouteId } from '../../lib/routes';
+import { LAB_ROUTES, SECTIONS, sectionOf, type RouteId } from '../../lib/routes';
 import { BROKERS, type ArenaState } from '../../types/brokerArena';
 import { RouteIcon } from '../icons';
 import { ModeBadge } from '../TopControlBar';
 
 export const REPO_URL = 'https://github.com/92hoy/krr-pulse';
+const TRIO = 'bg-gradient-to-r from-kafka via-redis to-rabbit';
 
 /** Which experiments are currently running — shown as a pulsing dot in the nav. */
 export function runningRoutes(state: ArenaState): Set<RouteId> {
@@ -15,6 +16,10 @@ export function runningRoutes(state: ArenaState): Set<RouteId> {
   return s;
 }
 
+const RunningDot = ({ className = '' }: { className?: string }) => (
+  <span className={`h-1.5 w-1.5 animate-pulse-dot rounded-full bg-warning ${className}`} aria-label="실행 중" />
+);
+
 function GitHubIcon() {
   return (
     <svg viewBox="0 0 16 16" className="h-4 w-4" fill="currentColor" aria-hidden>
@@ -25,6 +30,7 @@ function GitHubIcon() {
 
 export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState }) {
   const running = runningRoutes(state);
+  const section = sectionOf(route);
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-canvas/80 backdrop-blur-xl">
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:h-16 sm:px-6">
@@ -36,24 +42,22 @@ export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState
           </div>
         </a>
 
-        <nav className="ml-4 hidden flex-1 items-center gap-1 md:flex" aria-label="실험 메뉴">
-          {ROUTES.map((r) => {
-            const active = r.id === route;
+        <nav className="ml-4 hidden flex-1 items-center gap-1 md:flex" aria-label="주 메뉴">
+          {SECTIONS.map((s) => {
+            const active = s.id === section;
             return (
               <a
-                key={r.id}
-                href={r.hash}
+                key={s.id}
+                href={s.hash}
                 aria-current={active ? 'page' : undefined}
-                className={`relative flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                className={`relative flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
                   active ? 'bg-elevated text-white' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
                 }`}
               >
-                <RouteIcon route={r.id} className="h-4 w-4" />
-                {r.label}
-                {running.has(r.id) && (
-                  <span className="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-warning" aria-label="실행 중" />
-                )}
-                {active && <span className={`absolute inset-x-3 -bottom-[9px] h-0.5 rounded-full sm:-bottom-[13px] ${r.accent}`} aria-hidden />}
+                <RouteIcon route={s.id} />
+                {s.label}
+                {s.id === 'lab' && running.size > 0 && <RunningDot />}
+                {active && <span className={`absolute inset-x-3 -bottom-[13px] h-0.5 rounded-full ${TRIO}`} aria-hidden />}
               </a>
             );
           })}
@@ -72,38 +76,70 @@ export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState
           </a>
         </div>
       </div>
+
+      {section === 'lab' && <LabTabs route={route} running={running} />}
     </header>
   );
 }
 
-/** Mobile-only bottom tab bar. */
+/** Second-level tabs for the four experiments; scrolls sideways on narrow screens. */
+function LabTabs({ route, running }: { route: RouteId; running: Set<RouteId> }) {
+  return (
+    <div className="border-t border-line/60">
+      <nav
+        className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] sm:px-6 [&::-webkit-scrollbar]:hidden"
+        aria-label="실험 메뉴"
+      >
+        {LAB_ROUTES.map((r, i) => {
+          const active = r.id === route;
+          return (
+            <a
+              key={r.id}
+              href={r.hash}
+              aria-current={active ? 'page' : undefined}
+              className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium transition ${
+                active
+                  ? 'border-line-focus bg-elevated text-white'
+                  : 'border-transparent text-slate-400 hover:border-line hover:text-slate-100'
+              }`}
+            >
+              <span className="num text-[11px] text-slate-500">0{i + 1}</span>
+              <RouteIcon route={r.id} className="h-3.5 w-3.5" />
+              {r.label}
+              {running.has(r.id) && <RunningDot />}
+            </a>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
+
+/** Mobile-only bottom tab bar (top-level sections). */
 export function BottomNav({ route, state }: { route: RouteId; state: ArenaState }) {
   const running = runningRoutes(state);
+  const section = sectionOf(route);
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
-      aria-label="실험 메뉴"
+      aria-label="주 메뉴"
     >
-      <ul className="grid grid-cols-5">
-        {ROUTES.map((r) => {
-          const active = r.id === route;
+      <ul className="grid grid-cols-3">
+        {SECTIONS.map((s) => {
+          const active = s.id === section;
           return (
-            <li key={r.id}>
+            <li key={s.id}>
               <a
-                href={r.hash}
+                href={s.hash}
                 aria-current={active ? 'page' : undefined}
-                className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${
-                  active ? 'text-white' : 'text-slate-500'
-                }`}
+                className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${active ? 'text-white' : 'text-slate-500'}`}
               >
-                {active && <span className={`absolute inset-x-4 top-0 h-0.5 rounded-full ${r.accent}`} aria-hidden />}
+                {active && <span className={`absolute inset-x-8 top-0 h-0.5 rounded-full ${TRIO}`} aria-hidden />}
                 <span className="relative" aria-hidden>
-                  <RouteIcon route={r.id} className="h-5 w-5" />
-                  {running.has(r.id) && (
-                    <span className="absolute -right-1.5 -top-0.5 h-2 w-2 animate-pulse-dot rounded-full bg-warning" />
-                  )}
+                  <RouteIcon route={s.id} className="h-5 w-5" />
+                  {s.id === 'lab' && running.size > 0 && <RunningDot className="absolute -right-1.5 -top-0.5 h-2 w-2" />}
                 </span>
-                {r.short}
+                {s.label}
               </a>
             </li>
           );
@@ -114,6 +150,10 @@ export function BottomNav({ route, state }: { route: RouteId; state: ArenaState 
 }
 
 export function SiteFooter({ state }: { state: ArenaState }) {
+  const links: { hash: string; label: string }[] = [
+    ...LAB_ROUTES.map((r) => ({ hash: r.hash, label: r.label })),
+    { hash: '#/code', label: '코드 · 사용법' },
+  ];
   return (
     <footer className="mt-10 border-t border-line">
       <div className="mx-auto grid max-w-7xl gap-6 px-4 py-8 text-sm sm:px-6 md:grid-cols-3">
@@ -126,12 +166,12 @@ export function SiteFooter({ state }: { state: ArenaState }) {
           </p>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">실험</div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">바로가기</div>
           <ul className="mt-2 grid grid-cols-2 gap-1.5 text-slate-400">
-            {ROUTES.map((r) => (
-              <li key={r.id}>
-                <a href={r.hash} className="hover:text-white">
-                  {r.label}
+            {links.map((l) => (
+              <li key={l.hash}>
+                <a href={l.hash} className="hover:text-white">
+                  {l.label}
                 </a>
               </li>
             ))}

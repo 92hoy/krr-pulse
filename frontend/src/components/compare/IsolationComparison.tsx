@@ -7,14 +7,17 @@ import { BROKERS, type BrokerId, type DlqLaneState, type ScenarioState } from '.
 import { BrokerBadge } from '../icons';
 import { LaneHeader, ScenarioControl, phaseOf } from '../ScenarioControl';
 import { Button } from '../ui';
+import { Term } from '../Term';
+import type { GlossaryKey } from '../../content/glossary';
 
-const STATUS: Record<DlqLaneState['status'], { label: string; cls: string }> = {
+const STATUS: Record<DlqLaneState['status'], { label: string; cls: string; term?: GlossaryKey }> = {
   IDLE: { label: 'IDLE', cls: 'border-line text-slate-400' },
-  INJECTING: { label: 'RETRYING', cls: 'border-warning/40 text-warning' },
-  QUARANTINED: { label: 'ISOLATED', cls: 'border-danger/40 text-rose-300' },
-  REPLAYING: { label: 'REPLAYING', cls: 'border-warning/40 text-warning' },
-  REPLAYED: { label: 'RECOVERED', cls: 'border-success/40 text-success' },
+  INJECTING: { label: 'RETRYING', cls: 'border-warning/40 text-warning', term: 'RETRYING' },
+  QUARANTINED: { label: 'ISOLATED', cls: 'border-danger/40 text-rose-300', term: 'ISOLATED' },
+  REPLAYING: { label: 'REPLAYING', cls: 'border-warning/40 text-warning', term: 'REPLAYING' },
+  REPLAYED: { label: 'RECOVERED', cls: 'border-success/40 text-success', term: 'RECOVERED' },
 };
+const DEAD_LETTER_TERM: Record<BrokerId, GlossaryKey> = { KAFKA: 'DLT', REDIS_STREAMS: 'DLQ', RABBITMQ: 'DLX' };
 
 function IsolationCard({ lane, onOpen }: { lane: DlqLaneState; onOpen: (b: BrokerId) => void }) {
   const b = lane.broker;
@@ -30,7 +33,11 @@ function IsolationCard({ lane, onOpen }: { lane: DlqLaneState; onOpen: (b: Broke
         name={BROKER_META[b].short}
         mechanism={mech.label}
         badge={<BrokerBadge broker={b} />}
-        right={<span className={`num shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${st.cls}`}>{st.label}</span>}
+        right={
+          <span className={`num shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${st.cls}`}>
+            {st.term ? <Term k={st.term}>{st.label}</Term> : st.label}
+          </span>
+        }
       />
 
       <ol className="space-y-1.5 text-xs text-slate-400">
@@ -54,14 +61,18 @@ function IsolationCard({ lane, onOpen }: { lane: DlqLaneState; onOpen: (b: Broke
           <div className="num text-lg font-semibold text-warning">{fmtInt(summary.retryingCount)}</div>
         </div>
         <div className="rounded-lg border border-line bg-elevated/60 px-2 py-2.5">
-          <div className="text-[11px] text-slate-500">격리</div>
+          <div className="text-[11px] text-slate-500">
+            <Term k="DLQ">격리</Term>
+          </div>
           <div className="num text-lg font-semibold text-danger">{fmtInt(summary.dlqCount)}</div>
         </div>
       </div>
 
       <div>
         <div className="mb-1.5 flex justify-between text-[11px] text-slate-500">
-          <span>격리 위치 · {mech.location}</span>
+          <span>
+            <Term k={DEAD_LETTER_TERM[b]}>격리 위치</Term> · {mech.location}
+          </span>
           <span className="num">
             음수 {reasons.NEGATIVE_QUANTITY} · PG {reasons.PG_TIMEOUT}
           </span>

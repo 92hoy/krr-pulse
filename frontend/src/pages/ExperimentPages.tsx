@@ -7,6 +7,7 @@ import { IsolationComparison } from '../components/compare/IsolationComparison';
 import { ReplayComparison } from '../components/compare/ReplayComparison';
 import { SpikeComparison } from '../components/compare/SpikeComparison';
 import { BrokerLogo } from '../components/icons';
+import { Term } from '../components/Term';
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import { Code, PageIntro } from './ExperimentLayout';
 
@@ -40,7 +41,12 @@ export function RacePage({ state, actions }: PageProps) {
       <PageIntro
         eyebrow="Experiment 01 · Throughput"
         title="동시 주문 2,000건 레이스"
-        description="같은 주문 2,000건을 세 브로커에 동시에 발행하고, 컨슈머가 모두 소진할 때까지의 처리량(TPS)과 백로그를 실시간으로 비교합니다. 컨슈머 지연을 켜면 백로그가 쌓이는 속도의 차이가 드러납니다."
+        description={
+          <>
+            같은 주문 2,000건을 세 브로커에 동시에 발행하고, 컨슈머가 모두 소진할 때까지의 처리량(<Term k="TPS">TPS</Term>)과{' '}
+            <Term k="BACKLOG">백로그</Term>를 실시간으로 비교합니다. 컨슈머 지연을 켜면 백로그가 쌓이는 속도의 차이가 드러납니다.
+          </>
+        }
       />
       <TopControlBar
         state={state}
@@ -87,7 +93,12 @@ export function SpikePage({ state, actions }: PageProps) {
       <PageIntro
         eyebrow="Experiment 03 · Spike"
         title="트래픽이 한순간에 몰리면?"
-        description="주문 10,000건 버스트에서 세 브로커의 평균·p99 지연과, 버스트가 지나간 뒤 브로커에 무엇이 남는지(보존 방식)를 비교합니다."
+        description={
+          <>
+            주문 10,000건 버스트에서 세 브로커의 평균·<Term k="P99">p99</Term> 지연과, 버스트가 지나간 뒤 브로커에 무엇이 남는지(보존
+            방식)를 비교합니다.
+          </>
+        }
       />
       <SpikeComparison spike={state.spike} onSpike={actions.spike} />
       <Takeaways
@@ -108,13 +119,18 @@ export function IsolationPage({ state, actions, onOpenDlq }: PageProps & { onOpe
       <PageIntro
         eyebrow="Experiment 04 · Fault isolation"
         title="불량 메시지를 어떻게 격리하고 복구할까?"
-        description="처리할 수 없는 주문이 섞여 들어와도 정상 흐름은 막히지 않아야 합니다. 세 브로커가 불량 메시지를 재시도하고 격리하는 방식과, 격리된 메시지를 복구하는 과정을 비교합니다."
+        description={
+          <>
+            처리할 수 없는 주문이 섞여 들어와도 정상 흐름은 막히지 않아야 합니다. 세 브로커가 불량 메시지를 재시도하고{' '}
+            <Term k="DLQ">격리</Term>하는 방식과, 격리된 메시지를 복구하는 과정을 비교합니다.
+          </>
+        }
       />
       <IsolationComparison dlq={state.dlq} onPoison={actions.poison} onReplay={actions.dlqReplay} onOpen={onOpenDlq} />
       <Takeaways
         rows={[
           { broker: 'RABBITMQ', text: 'DLX가 브로커 기능이라 설정만으로 재시도 횟수 추적과 격리가 됩니다. 셋 중 가장 적은 코드로 끝납니다.' },
-          { broker: 'KAFKA', text: '브로커에 DLQ가 없어 재시도 토픽과 DLT를 애플리케이션이 구성합니다(예: Spring Kafka의 재시도 토픽). 대신 격리된 메시지도 로그로 오래 남습니다.' },
+          { broker: 'KAFKA', text: '브로커에 DLQ가 없어 컨슈머가 retry 토픽과 DLT로 직접 보냅니다. 대신 격리된 메시지도 로그로 오래 남아 나중에 다시 읽을 수 있습니다.' },
           { broker: 'REDIS_STREAMS', text: 'PEL이 미확인 메시지를 기억해 주지만, 재전달·횟수 판단·격리 스트림 이동은 모두 직접 구현해야 합니다.' },
         ]}
       />

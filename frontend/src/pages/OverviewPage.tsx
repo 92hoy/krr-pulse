@@ -5,32 +5,32 @@ import { BrokerLogo, RouteIcon } from '../components/icons';
 
 const EXPERIMENTS: { hash: string; route: RouteId; eyebrow: string; title: string; text: string }[] = [
   {
-    hash: '#/race',
+    hash: '#/lab/race',
     route: 'race',
     eyebrow: '01 · 처리량',
     title: '동시 주문 2,000건 레이스',
     text: '같은 부하에서 처리량·백로그·완주 시간을 비교하고, 컨슈머 지연을 걸어 차이를 키워 봅니다.',
   },
   {
-    hash: '#/replay',
+    hash: '#/lab/replay',
     route: 'replay',
     eyebrow: '02 · 재처리',
     title: '지나간 메시지 다시 읽기',
     text: 'Kafka는 전부, Redis는 남겨 둔 만큼, RabbitMQ는 0건. 소비가 끝난 2,000건을 다시 요청해 봅니다.',
   },
   {
-    hash: '#/spike',
+    hash: '#/lab/spike',
     route: 'spike',
     eyebrow: '03 · 스파이크',
     title: '10,000건 버스트',
     text: '한꺼번에 몰린 트래픽에서 평균·p99 지연과 버스트 이후 각 브로커에 남는 데이터를 비교합니다.',
   },
   {
-    hash: '#/isolation',
+    hash: '#/lab/isolation',
     route: 'isolation',
     eyebrow: '04 · 장애 격리',
     title: '불량 메시지 격리 & 복구',
-    text: 'DLX(RabbitMQ) · 재시도 토픽/DLT(Kafka) · PEL/XAUTOCLAIM(Redis)으로 불량 50건을 격리하고 복구합니다.',
+    text: 'DLX(RabbitMQ) · 재시도 토픽/DLT(Kafka) · PEL/XCLAIM(Redis)으로 불량 50건을 격리하고 복구합니다.',
   },
 ];
 
@@ -83,13 +83,13 @@ export function OverviewPage() {
           </p>
           <div className="mt-7 flex flex-col gap-2.5 sm:flex-row">
             <a
-              href="#/race"
+              href="#/lab/race"
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-kafka via-redis to-rabbit px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_30px_-10px_rgb(99_102_241/0.7)] hover:brightness-110"
             >
               ⚡ 레이스 시작하기
             </a>
             <a
-              href="#/isolation"
+              href="#/lab/isolation"
               className="inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-elevated px-5 py-3 text-sm font-semibold text-slate-200 hover:border-line-focus"
             >
               장애 복구 시연 보기 →

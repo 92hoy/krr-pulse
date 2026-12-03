@@ -17,22 +17,22 @@ export const MECHANISM: Record<
   },
   isolation: {
     KAFKA: {
-      label: '재시도 토픽 → DLT',
+      label: 'retry 토픽 → DLT',
       detail: '브로커에 DLQ 기능이 없어 애플리케이션이 재시도 토픽과 Dead Letter Topic을 구성합니다.',
-      steps: ['처리 실패 시 orders-retry-N 토픽으로 넘김', '지연 후 재소비 (3회)', 'orders-dlt 토픽에 발행'],
-      location: 'orders-dlt 토픽',
+      steps: ['처리 실패 시 x-retry-count 헤더를 올려 retry 토픽에 재발행', '백오프(40·80·120ms) 후 컨슈머가 retry 토픽을 다시 읽음', '3회 실패하면 krr.poison.orders.DLT 토픽에 발행'],
+      location: 'krr.poison.orders.DLT 토픽',
     },
     REDIS_STREAMS: {
-      label: 'PEL → XAUTOCLAIM',
+      label: 'PEL → XPENDING · XCLAIM',
       detail: 'ACK되지 않은 메시지는 PEL에 남고, 회수 작업이 전달 횟수를 보고 직접 격리합니다.',
-      steps: ['실패한 메시지는 XACK 없이 PEL에 남음', 'XAUTOCLAIM이 유휴 메시지를 재전달', '전달 3회 초과 시 orders:dlq에 XADD + XACK'],
-      location: 'orders:dlq 스트림',
+      steps: ['실패한 메시지는 XACK하지 않아 PEL에 남음', 'XPENDING으로 대기 시간을 보고 XCLAIM으로 재전달', '3회 실패하면 krr:poison:dlq에 XADD 후 원본 XACK'],
+      location: 'krr:poison:dlq 스트림',
     },
     RABBITMQ: {
-      label: 'nack → DLX',
+      label: 'basicReject → DLX',
       detail: '큐에 Dead Letter Exchange를 설정하면 브로커가 거절된 메시지를 자동으로 옮깁니다.',
-      steps: ['nack(requeue=false)로 거절', 'x-death 헤더로 재시도 횟수 추적 (3회)', 'DLX가 orders.dlq 큐로 라우팅'],
-      location: 'orders.dlq 큐',
+      steps: ['실패 시 x-retry-count를 올려 재발행하고 원본은 ACK', '3회 실패하면 basicReject(requeue=false)', '큐의 x-dead-letter-exchange가 krr.poison.dlq로 라우팅'],
+      location: 'krr.poison.dlq 큐',
     },
   },
 };

@@ -427,29 +427,28 @@ export class DemoSimulationEngine implements ArenaTransport {
     });
   }
 
-  private dlqHeaders(broker: BrokerId, o: { idx: number; errorMessage: string }): Record<string, unknown> {
+  private dlqHeaders(broker: BrokerId): Record<string, unknown> {
     switch (broker) {
       case 'KAFKA':
         return {
-          'kafka_dlt-original-topic': 'orders',
-          'kafka_dlt-original-partition': o.idx % 3,
-          'kafka_dlt-original-offset': Math.floor(o.idx / 3),
-          'kafka_dlt-exception-message': o.errorMessage,
-          'retry-path': ['orders-retry-0', 'orders-retry-1', 'orders-retry-2', 'orders-dlt'],
+          topic: 'krr.poison.orders.DLT',
+          'x-retry-count': 3,
+          'retry-path': ['krr.poison.orders', 'krr.poison.orders.retry ×3', 'krr.poison.orders.DLT'],
         };
       case 'REDIS_STREAMS':
         return {
-          stream: 'orders:stream',
-          group: 'order-workers',
-          'delivery-count': 4,
-          'reclaimed-by': 'XAUTOCLAIM min-idle 300ms',
-          'dead-letter-stream': 'orders:dlq',
+          stream: 'krr:poison:orders',
+          group: 'krr-poison',
+          deliveries: 4,
+          'reclaimed-by': 'XPENDING + XCLAIM',
+          'dead-letter-stream': 'krr:poison:dlq',
         };
       case 'RABBITMQ':
         return {
-          'x-death': [{ count: 3, reason: 'rejected', queue: 'orders.main', exchange: 'orders.exchange', 'routing-keys': ['order.created'] }],
+          'x-retry-count': 3,
+          'x-death': [{ count: 1, reason: 'rejected', queue: 'krr.poison.orders', exchange: 'krr.poison.dlx', 'routing-keys': ['krr.poison.dlq'] }],
           'x-first-death-reason': 'rejected',
-          'x-first-death-queue': 'orders.main',
+          'x-first-death-queue': 'krr.poison.orders',
         };
     }
   }
@@ -464,8 +463,8 @@ export class DemoSimulationEngine implements ArenaTransport {
     const orders = this.buildPoisonOrders(badCount, goodCount);
     // How each broker gets a poison message out of the way:
     //  Kafka    – non-blocking retry topics, then the dead-letter topic
-    //  Redis    – stays in the PEL until XAUTOCLAIM sees delivery-count > 3
-    //  RabbitMQ – nack(requeue=false) ×3 → DLX → orders.dlq
+    //  Redis    – stays in the PEL; XPENDING + XCLAIM redeliver it, then XADD to the DLQ stream
+    //  RabbitMQ – republished with x-retry-count, then basicReject → DLX → krr.poison.dlq
     const plans = (
       [
         { broker: 'KAFKA', publishSec: 1.0, deadAfter: 1.8 },
@@ -505,7 +504,7 @@ export class DemoSimulationEngine implements ArenaTransport {
             maxRetry: 3,
             quarantinedAt: p.quarantined.get(o.idx)!,
             rawPayload: o.rawPayload,
-            headers: this.dlqHeaders(p.broker, o),
+            headers: this.dlqHeaders(p.broker),
           }));
           this.dlq[p.broker] = { items, success: successCount };
           this.emit('DLQ_QUARANTINED', runId, t0, { broker: p.broker, summary, items });
@@ -528,12 +527,12 @@ export class DemoSimulationEngine implements ArenaTransport {
 
     const RECOVER_NOTE: Record<BrokerId, Record<DlqReasonCode, string>> = {
       KAFKA: {
-        NEGATIVE_QUANTITY: 'Sanitized quantity to 1 and re-published from orders-dlt to orders',
-        PG_TIMEOUT: 'PG approval succeeded after re-publishing from orders-dlt',
+        NEGATIVE_QUANTITY: 'Sanitized quantity to 1 and re-published from the DLT to krr.poison.orders',
+        PG_TIMEOUT: 'PG approval succeeded after re-publishing from the DLT',
       },
       REDIS_STREAMS: {
-        NEGATIVE_QUANTITY: 'Sanitized quantity to 1, XADD back to orders:stream, XDEL from orders:dlq',
-        PG_TIMEOUT: 'PG approval succeeded after XADD back to orders:stream',
+        NEGATIVE_QUANTITY: 'Sanitized quantity to 1, XADD back to krr:poison:orders, XDEL from krr:poison:dlq',
+        PG_TIMEOUT: 'PG approval succeeded after XADD back to krr:poison:orders',
       },
       RABBITMQ: {
         NEGATIVE_QUANTITY: 'Sanitized quantity to 1 and re-published to main queue',

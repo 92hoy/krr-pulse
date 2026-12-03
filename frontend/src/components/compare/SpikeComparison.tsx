@@ -6,6 +6,7 @@ import { BROKERS, type BrokerId, type ScenarioState, type SpikeLaneState } from 
 import { BrokerBadge } from '../icons';
 import { LaneHeader, ScenarioControl, phaseOf } from '../ScenarioControl';
 import { Button } from '../ui';
+import { Term } from '../Term';
 
 const MEDAL = ['🥇', '🥈', '🥉'];
 
@@ -56,7 +57,9 @@ function SpikeCard({ lane, rank }: { lane: SpikeLaneState; rank: number | null }
           </div>
         </div>
         <div className="rounded-lg border border-line bg-elevated/60 p-3">
-          <div className="text-[11px] uppercase tracking-wider text-slate-500">p99 지연</div>
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">
+            <Term k="P99">p99 지연</Term>
+          </div>
           <div className="num mt-1 text-2xl font-semibold text-slate-100">
             {p ? p.p99LatencyMs.toFixed(2) : '—'}
             <span className="ml-0.5 text-sm text-slate-400">ms</span>
@@ -70,7 +73,23 @@ function SpikeCard({ lane, rank }: { lane: SpikeLaneState; rank: number | null }
       <div className="rounded-lg border border-line bg-elevated/60 px-3 py-2.5">
         <div className="text-[11px] uppercase tracking-wider text-slate-500">버스트 후 보존</div>
         <div className="num mt-0.5 font-semibold text-slate-100">{ret.main}</div>
-        {ret.sub && <div className="mt-0.5 text-xs text-slate-400">{ret.sub}</div>}
+        {ret.sub && (
+          <div className="mt-0.5 text-xs text-slate-400">
+            {b === 'REDIS_STREAMS' ? (
+              <>
+                <Term k="MAXLEN">MAXLEN</Term> {ret.sub.replace('MAXLEN ', '')}
+              </>
+            ) : b === 'KAFKA' ? (
+              <>
+                디스크 로그에 전부 남아 <Term k="OFFSET">offset</Term>으로 재처리 가능
+              </>
+            ) : (
+              <>
+                소비·<Term k="ACK">ACK</Term>된 메시지는 즉시 삭제
+              </>
+            )}
+          </div>
+        )}
       </div>
       <p className="text-xs leading-relaxed text-slate-400">{MECHANISM.spike[b].detail}</p>
       {lane.result && (

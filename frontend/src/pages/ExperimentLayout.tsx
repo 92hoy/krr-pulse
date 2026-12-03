@@ -5,7 +5,7 @@ export interface ExplainerSection {
   points: ReactNode[];
 }
 
-export function PageIntro({ eyebrow, eyebrowTone = 'text-slate-400', title, description }: { eyebrow: string; eyebrowTone?: string; title: string; description: string }) {
+export function PageIntro({ eyebrow, eyebrowTone = 'text-slate-400', title, description }: { eyebrow: string; eyebrowTone?: string; title: string; description: ReactNode }) {
   return (
     <div className="px-1">
       <div className={`text-xs font-semibold uppercase tracking-wider ${eyebrowTone}`}>{eyebrow}</div>
