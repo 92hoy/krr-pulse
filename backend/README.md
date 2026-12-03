@@ -44,7 +44,8 @@ few ticks. Turn on the +50ms delay to watch backlogs build up.
 ## REST API
 
 All POST bodies are JSON and optional; defaults are shown. Every command answers with the `runId`
-that its SSE events carry.
+that its SSE events carry. Scenario commands run on all three brokers at once; each event carries
+`payload.broker`.
 
 | Method | Path | Body | Effect |
 | --- | --- | --- | --- |
@@ -56,11 +57,11 @@ that its SSE events carry.
 | POST | `/api/bench/orders` | `{runId, seq}` | Load-test order: publishes order `seq` to all three brokers (202) |
 | POST | `/api/control/delay` | `{delayMs: 50}` | Consumer delay, `0` to turn off |
 | POST | `/api/reset` | | Stops tracking, purges race and DLQ queues, delay back to 0 |
-| POST | `/api/kafka/replay` | `{fromOffset: 1000}` | Re-reads the last race's orders from index `fromOffset` (0-based) |
-| POST | `/api/redis/spike` | `{count: 10000}` | Pipelined burst into `krr:spike` with exact `MAXLEN 5000` |
-| POST | `/api/rabbitmq/poison` | `{badCount: 50, goodCount: 150}` | Publishes good and poison orders to the DLQ demo queue |
-| POST | `/api/rabbitmq/dlq/replay` | | Drains the DLQ, repairs, re-publishes |
-| GET | `/api/rabbitmq/dlq` | | Current DLQ items and summary |
+| POST | `/api/replay` | `{fromOffset: 0}` | Re-reads the last race's orders from index `fromOffset` (0-based) on all three brokers |
+| POST | `/api/spike` | `{count: 10000}` | Bursts `count` messages into all three brokers at once |
+| POST | `/api/poison` | `{badCount: 50, goodCount: 150}` | Sends the same good and poison orders to all three brokers |
+| POST | `/api/dlq/replay` | | Drains every broker's DLQ, repairs, re-publishes |
+| GET | `/api/dlq` | | `{brokers: [{broker, summary, dlqDepth, items, mechanism}]}` |
 
 Errors: `409` (e.g. replay before any race), `400` (bad parameters), `503` (a broker is unreachable).
 
@@ -79,35 +80,57 @@ Every event uses the envelope from the spec (section 4.1):
 | `RACE_PROGRESS` | spec 4.2-A shape with `milestone: null`, every 120ms per broker |
 | `RACE_MILESTONE` | spec 4.2-A, `milestone: {reached: true, stage: "25%", message}` |
 | `RACE_FINISHED` | spec 4.2-B `{broker, rank, totalCount, durationSec, avgTps, p95LatencyMs, feedMessage}` |
-| `KAFKA_REPLAY_PROGRESS` | `{fromOffset, currentOffset, processedCount, totalCount, progressPercent, partitions}` |
-| `KAFKA_REPLAY_COMPLETED` | `{fromOffset, totalCount, processedCount, durationSec, avgTps, sourceRunId, partitions, feedMessage}` |
-| `REDIS_SPIKE_PROGRESS` | `{count, publishedCount, processedCount, streamLength, maxLen, trimmedCount, avgLatencyMs, p99LatencyMs}` |
-| `REDIS_SPIKE_COMPLETED` | same plus `durationMs`, `feedMessage` |
-| `DLQ_RETRY_PROGRESS` | `{broker, summary}` while poison orders are retried |
-| `DLQ_QUARANTINED` | spec 4.2-C `{broker, summary, items[]}` |
-| `DLQ_REPLAY_COMPLETED` | spec 4.2-D `{replayId, totalCount, recoveredCount, stillFailedCount, remainingDlqCount, summary, results[]}`; `results[].status` is `RECOVERED` or `STILL_FAILED` |
+| `REPLAY_PROGRESS` | `{broker, fromOffset, currentOffset, processedCount, totalCount, availableCount, supported, mechanism}` |
+| `REPLAY_COMPLETED` | `{broker, fromOffset, totalCount, availableCount, processedCount, durationSec, avgTps, supported, mechanism, note, feedMessage}` |
+| `SPIKE_PROGRESS` | `{broker, count, publishedCount, processedCount, retainedCount, maxLen, trimmedCount, avgLatencyMs, p99LatencyMs}` |
+| `SPIKE_COMPLETED` | same plus `durationMs`, `note`, `feedMessage` |
+| `DLQ_RETRY_PROGRESS` | `{broker, summary, mechanism}` while poison orders are retried |
+| `DLQ_QUARANTINED` | spec 4.2-C `{broker, summary, items[], mechanism}` |
+| `DLQ_REPLAY_COMPLETED` | spec 4.2-D plus `broker`, `mechanism`; `results[].status` is `RECOVERED` or `STILL_FAILED` |
 | `CONSUMER_DELAY_CHANGED` | `{delayMs}` |
 | `RUN_RESET` | `{consumerDelayMs}` |
 
-## Signature scenarios
+## Scenarios, side by side on all three brokers
 
-**Kafka offset replay.** The producer records the partition and offset of every order. Replay
-starts a second consumer with no consumer group (so the race group's committed offsets stay as
-they are), seeks each partition back to the first offset of order `#fromOffset+1` and re-reads up to
-the end of that race.
+The same command runs on Kafka, Redis Streams and RabbitMQ in parallel. Each broker uses its own
+native mechanism, so the results differ for real.
 
-**Redis spike.** Pipelines `count` `XADD`s with exact `MAXLEN 5000` into `krr:spike`, while a
-reader on its own connection tails the stream with `XREAD BLOCK` and measures publish-to-read
-latency. `trimmedCount` = length before + added − length after. Entries trimmed before the reader
-reached them are never read, so `processedCount` can be lower than `count`.
+### Replay (`POST /api/replay`)
 
-**RabbitMQ DLQ.** `krr.dlq-demo.orders` is declared with `x-dead-letter-exchange`. A failed
-order is re-published with an `x-retry-count` header and backoff (40/80/120ms); after 3 retries it is
-rejected with `requeue=false` and RabbitMQ routes it to `krr.dlq-demo.dlq`. Failure reasons:
-`NEGATIVE_QUANTITY` (validation) and `PG_TIMEOUT` (a **simulated** payment gateway that answers after
-240ms against an 80ms client timeout). DLQ replay sets negative quantities to 1 and re-publishes;
-for `PG_TIMEOUT` orders the simulated gateway is back up except for a 10% chance per order, and
-those stay in the DLQ.
+Re-reads orders of the last finished race that were already consumed.
+
+| Broker | Mechanism | Result with `fromOffset: 0` |
+| --- | --- | --- |
+| Kafka | Producer records each order's (partition, offset). A second consumer with no consumer group seeks each partition back and re-reads the log; the race group's offsets are untouched. | 2,000 of 2,000 |
+| Redis Streams | Entries stay in the stream after `XACK`, inside a memory window: once the race's consumer group has caught up, the stream is trimmed with `XTRIM MAXLEN 1500` (`krr.redis.race-retention`). Replay reads the race's ID range with `XRANGE`. | 1,500 of 2,000 (500 trimmed) |
+| RabbitMQ | A classic queue deletes a message on ACK. Replay counts the queue and tries `basic.get`; there is nothing left. | 0 of 2,000 |
+
+### Spike (`POST /api/spike`)
+
+Bursts `count` messages while a consumer measures publish-to-read latency.
+
+| Broker | Destination | Retained afterwards |
+| --- | --- | --- |
+| Kafka | topic `krr.spike` (3 partitions) | everything: consumed records stay in the log until `retention.ms` (`maxLen: null`) |
+| Redis Streams | stream `krr:spike`, pipelined `XADD MAXLEN 5000` (exact) | the newest 5,000; older entries are trimmed |
+| RabbitMQ | queue `krr.spike` with `x-max-length 5000`, `drop-head`, auto-ack consumer | what is still queued (usually 0, because delivered messages are deleted) |
+
+### Poison messages and DLQ (`POST /api/poison`, `POST /api/dlq/replay`)
+
+One generated set of orders (good, negative quantity, PG timeout) goes to all three brokers. The
+business logic is shared (`PoisonLedger`): an order is retried up to 3 times with 40/80/120ms
+backoff and then quarantined. Only the transport differs:
+
+| Broker | Retry | Dead-lettering |
+| --- | --- | --- |
+| Kafka | consumer produces the order to `krr.poison.orders.retry` with an `x-retry-count` header | consumer produces it to `krr.poison.orders.DLT` (Kafka has no built-in DLQ) |
+| Redis Streams | no `XACK`, so the entry stays in the consumer group's PEL; `XPENDING` + `XCLAIM` re-deliver it and raise its delivery count | after 4 deliveries: `XADD krr:poison:dlq` + `XACK` |
+| RabbitMQ | consumer re-publishes with an `x-retry-count` header and ACKs the failed delivery | `basic.reject(requeue=false)`; the queue's dead-letter exchange routes it to `krr.poison.dlq` |
+
+`PG_TIMEOUT` uses a **simulated** payment gateway (answers after 240ms against an 80ms client timeout).
+DLQ replay sets negative quantities to 1 and re-publishes; for PG timeouts the simulated gateway is back
+up except for a 10% chance per order, decided once per order, so all three brokers see the same
+outcome. A result counts as `RECOVERED` only after the broker's consumer has really processed it.
 
 ## Configuration
 
@@ -122,4 +145,6 @@ those stay in the DLQ.
 | `krr.race.tick-ms` | 120 |
 | `krr.kafka.bootstrap-servers` | `localhost:9092` |
 | `krr.redis.uri` | `redis://localhost:6379` |
+| `krr.redis.race-retention` | 1500 |
+| `krr.redis.spike-max-len` | 5000 |
 | `krr.rabbitmq.host` / `port` | `localhost` / `5672` |

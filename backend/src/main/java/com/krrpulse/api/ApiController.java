@@ -13,7 +13,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import com.krrpulse.kafka.KafkaReplayService;
 import com.krrpulse.race.BrokerLane;
 import com.krrpulse.race.BrokerUnavailableException;
 import com.krrpulse.race.ConsumerDelay;
@@ -21,8 +20,9 @@ import com.krrpulse.race.Ids;
 import com.krrpulse.race.RaceRun;
 import com.krrpulse.race.RaceService;
 import com.krrpulse.race.RaceTracker;
-import com.krrpulse.rabbit.RabbitDlqService;
-import com.krrpulse.redis.RedisSpikeService;
+import com.krrpulse.scenario.PoisonService;
+import com.krrpulse.scenario.ReplayService;
+import com.krrpulse.scenario.SpikeService;
 import com.krrpulse.sse.SseHub;
 
 @RestController
@@ -33,19 +33,19 @@ public class ApiController {
     private final RaceService race;
     private final RaceTracker tracker;
     private final ConsumerDelay delay;
-    private final KafkaReplayService kafkaReplay;
-    private final RedisSpikeService redisSpike;
-    private final RabbitDlqService rabbitDlq;
+    private final ReplayService replay;
+    private final SpikeService spike;
+    private final PoisonService poison;
 
     public ApiController(SseHub hub, RaceService race, RaceTracker tracker, ConsumerDelay delay,
-                         KafkaReplayService kafkaReplay, RedisSpikeService redisSpike, RabbitDlqService rabbitDlq) {
+                         ReplayService replay, SpikeService spike, PoisonService poison) {
         this.hub = hub;
         this.race = race;
         this.tracker = tracker;
         this.delay = delay;
-        this.kafkaReplay = kafkaReplay;
-        this.redisSpike = redisSpike;
-        this.rabbitDlq = rabbitDlq;
+        this.replay = replay;
+        this.spike = spike;
+        this.poison = poison;
     }
 
     public record StartRequest(Integer totalCount) {}
@@ -121,40 +121,43 @@ public class ApiController {
     @PostMapping("/reset")
     public Map<String, Object> reset() {
         race.reset();
-        rabbitDlq.reset();
+        poison.reset();
         delay.set(0);
         String runId = Ids.newRunId();
         hub.publish("RUN_RESET", runId, 0, Map.of("consumerDelayMs", 0));
         return Map.of("runId", runId);
     }
 
-    @PostMapping("/kafka/replay")
-    public Map<String, Object> kafkaReplay(@RequestBody(required = false) ReplayRequest req) {
-        int from = req == null || req.fromOffset() == null ? 1000 : req.fromOffset();
-        return Map.of("runId", kafkaReplay.replay(from), "fromOffset", from);
+    /** Re-reads the last race's orders from index fromOffset on all three brokers. */
+    @PostMapping("/replay")
+    public Map<String, Object> replay(@RequestBody(required = false) ReplayRequest req) {
+        int from = req == null || req.fromOffset() == null ? 0 : req.fromOffset();
+        return Map.of("runId", replay.replay(from), "fromOffset", from);
     }
 
-    @PostMapping("/redis/spike")
-    public Map<String, Object> redisSpike(@RequestBody(required = false) SpikeRequest req) {
+    /** Bursts count messages into all three brokers at once. */
+    @PostMapping("/spike")
+    public Map<String, Object> spike(@RequestBody(required = false) SpikeRequest req) {
         int count = req == null || req.count() == null ? 10_000 : req.count();
-        return Map.of("runId", redisSpike.spike(count), "count", count);
+        return Map.of("runId", spike.spike(count), "count", count);
     }
 
-    @PostMapping("/rabbitmq/poison")
+    /** Sends the same good and poison orders to all three brokers. */
+    @PostMapping("/poison")
     public Map<String, Object> poison(@RequestBody(required = false) PoisonRequest req) throws Exception {
         int bad = req == null || req.badCount() == null ? 50 : req.badCount();
         int good = req == null || req.goodCount() == null ? 150 : req.goodCount();
-        return Map.of("runId", rabbitDlq.injectPoison(bad, good), "badCount", bad, "goodCount", good);
+        return Map.of("runId", poison.inject(bad, good), "badCount", bad, "goodCount", good);
     }
 
-    @PostMapping("/rabbitmq/dlq/replay")
+    @PostMapping("/dlq/replay")
     public Map<String, Object> dlqReplay() throws Exception {
-        return rabbitDlq.replayDlq();
+        return poison.replay();
     }
 
-    @GetMapping("/rabbitmq/dlq")
+    @GetMapping("/dlq")
     public Map<String, Object> dlq() {
-        return rabbitDlq.dlqSnapshot();
+        return poison.snapshot();
     }
 
     @ExceptionHandler(IllegalStateException.class)

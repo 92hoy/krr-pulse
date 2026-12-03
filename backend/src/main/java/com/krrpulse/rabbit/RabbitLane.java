@@ -123,6 +123,17 @@ public class RabbitLane implements BrokerLane {
         }
     }
 
+    /** Fetches one message without consuming it (it is requeued right away), or null when the queue is empty. */
+    public com.rabbitmq.client.GetResponse peek() throws Exception {
+        synchronized (adminChannel) {
+            com.rabbitmq.client.GetResponse r = adminChannel.basicGet(QUEUE, false);
+            if (r != null) {
+                adminChannel.basicNack(r.getEnvelope().getDeliveryTag(), false, true);
+            }
+            return r;
+        }
+    }
+
     /** Ready-message count as reported by the broker (passive declare). */
     public long queueDepth() {
         try {
