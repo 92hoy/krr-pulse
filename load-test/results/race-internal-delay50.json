@@ -1,0 +1,330 @@
+{
+  "root_group": {
+    "path": "",
+    "id": "d41d8cd98f00b204e9800998ecf8427e",
+    "groups": [],
+    "checks": [],
+    "name": ""
+  },
+  "options": {
+    "summaryTrendStats": [
+      "avg",
+      "min",
+      "med",
+      "max",
+      "p(90)",
+      "p(95)"
+    ],
+    "summaryTimeUnit": "",
+    "noColor": false
+  },
+  "state": {
+    "isStdErrTTY": false,
+    "testRunDurationMs": 10468.923629,
+    "isStdOutTTY": false
+  },
+  "metrics": {
+    "redis_streams_e2e_p95_ms": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 3124.3,
+        "min": 3119.6,
+        "max": 3126.8
+      }
+    },
+    "rabbitmq_avg_tps": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 629,
+        "min": 627,
+        "max": 629
+      }
+    },
+    "redis_streams_completion_sec": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 3.29,
+        "min": 3.29,
+        "max": 3.29
+      }
+    },
+    "http_req_sending": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "med": 0.0356065,
+        "max": 0.103628,
+        "p(90)": 0.0523813,
+        "p(95)": 0.06467139999999999,
+        "avg": 0.038063849999999996,
+        "min": 0.01506
+      }
+    },
+    "http_req_tls_handshaking": {
+      "values": {
+        "avg": 0,
+        "min": 0,
+        "med": 0,
+        "max": 0,
+        "p(90)": 0,
+        "p(95)": 0
+      },
+      "type": "trend",
+      "contains": "time"
+    },
+    "http_req_receiving": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 0.12272361666666667,
+        "min": 0.044815,
+        "med": 0.09938849999999999,
+        "max": 0.821276,
+        "p(90)": 0.1724235,
+        "p(95)": 0.19412389999999988
+      }
+    },
+    "rabbitmq_e2e_p95_ms": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "min": 2995,
+        "max": 3012.5,
+        "value": 3012.5
+      }
+    },
+    "http_req_failed": {
+      "contains": "default",
+      "values": {
+        "rate": 0,
+        "passes": 0,
+        "fails": 60
+      },
+      "type": "rate"
+    },
+    "http_req_blocked": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 0.022955166666666676,
+        "min": 0.003687,
+        "med": 0.008683,
+        "max": 0.441224,
+        "p(90)": 0.016693800000000005,
+        "p(95)": 0.02831504999999964
+      }
+    },
+    "rabbitmq_processed": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 2000,
+        "min": 2000,
+        "max": 2000
+      }
+    },
+    "http_req_connecting": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 0.0067467,
+        "min": 0,
+        "med": 0,
+        "max": 0.156322,
+        "p(90)": 0,
+        "p(95)": 0.005574949999999683
+      }
+    },
+    "kafka_e2e_p95_ms": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 3127.7,
+        "min": 3057.2,
+        "max": 3127.7
+      }
+    },
+    "redis_streams_e2e_p99_ms": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "max": 3227.2,
+        "value": 3225.3,
+        "min": 3220
+      }
+    },
+    "rabbitmq_completion_sec": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 3.18,
+        "min": 3.18,
+        "max": 3.19
+      }
+    },
+    "redis_streams_processed": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "min": 2000,
+        "max": 2000,
+        "value": 2000
+      }
+    },
+    "kafka_avg_tps": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "min": 607,
+        "max": 618,
+        "value": 607
+      }
+    },
+    "http_req_waiting": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "min": 1.196688,
+        "med": 1.910663,
+        "max": 31.735943,
+        "p(90)": 3.5618833000000025,
+        "p(95)": 13.439721849999989,
+        "avg": 3.4316244999999994
+      }
+    },
+    "data_sent": {
+      "type": "counter",
+      "contains": "data",
+      "values": {
+        "count": 5445,
+        "rate": 520.1107767102998
+      }
+    },
+    "vus_max": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    "iterations": {
+      "contains": "default",
+      "values": {
+        "count": 3,
+        "rate": 0.28656241141063343
+      },
+      "type": "counter"
+    },
+    "kafka_completion_sec": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 3.3,
+        "min": 3.23,
+        "max": 3.3
+      }
+    },
+    "redis_streams_avg_tps": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 608,
+        "min": 608,
+        "max": 609
+      }
+    },
+    "kafka_e2e_p99_ms": {
+      "contains": "default",
+      "values": {
+        "value": 3227.5,
+        "min": 3153,
+        "max": 3248.9
+      },
+      "type": "gauge"
+    },
+    "vus": {
+      "contains": "default",
+      "values": {
+        "max": 1,
+        "value": 1,
+        "min": 1
+      },
+      "type": "gauge"
+    },
+    "rabbitmq_e2e_p99_ms": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 3115.9,
+        "min": 3096.6,
+        "max": 3115.9
+      }
+    },
+    "data_received": {
+      "type": "counter",
+      "contains": "data",
+      "values": {
+        "count": 56081,
+        "rate": 5356.902198106578
+      }
+    },
+    "http_req_duration{expected_response:true}": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "med": 2.041029,
+        "max": 31.923332,
+        "p(90)": 3.784281300000002,
+        "p(95)": 13.594878299999989,
+        "avg": 3.5924119666666665,
+        "min": 1.381431
+      }
+    },
+    "iteration_duration": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 3486.2622076666667,
+        "min": 3472.439773,
+        "med": 3483.612722,
+        "max": 3502.734128,
+        "p(90)": 3498.9098468,
+        "p(95)": 3500.8219874
+      }
+    },
+    "http_reqs": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 60,
+        "rate": 5.731248228212669
+      }
+    },
+    "kafka_processed": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 2000,
+        "min": 2000,
+        "max": 2000
+      }
+    },
+    "http_req_duration": {
+      "contains": "time",
+      "values": {
+        "p(95)": 13.594878299999989,
+        "avg": 3.5924119666666665,
+        "min": 1.381431,
+        "med": 2.041029,
+        "max": 31.923332,
+        "p(90)": 3.784281300000002
+      },
+      "type": "trend"
+    }
+  }
+}
