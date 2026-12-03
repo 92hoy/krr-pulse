@@ -17,7 +17,7 @@ management:
 krr:
   cors:
     # Vite dev server, any localhost port, and the Cloudflare Pages site (plus preview deployments).
-    allowed-origin-patterns: "http://localhost:*,http://127.0.0.1:*,https://krr-pulse.pages.dev,https://*.krr-pulse.pages.dev"
+    allowed-origin-patterns: "http://localhost:*,http://127.0.0.1:*,https://krr-pulse.hoy9209.workers.dev,https://*-krr-pulse.hoy9209.workers.dev"
   race:
     total-count: 2000
     publisher-threads: 8          # bounded worker pool size per broker lane

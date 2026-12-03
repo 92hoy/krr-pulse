@@ -4,7 +4,7 @@
 
 **Kafka · Redis Streams · RabbitMQ 실시간 비교 레이스 & 장애·복구 플레이그라운드**
 
-[![Live Demo](https://img.shields.io/badge/Live_Demo-krr--pulse.pages.dev-10B981?style=for-the-badge&logo=cloudflarepages&logoColor=white)](https://krr-pulse.pages.dev)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-krr--pulse.hoy9209.workers.dev-10B981?style=for-the-badge&logo=cloudflareworkers&logoColor=white)](https://krr-pulse.hoy9209.workers.dev/)
 
 ![React](https://img.shields.io/badge/React_19-20232A?logo=react&logoColor=61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -106,8 +106,8 @@ frontend/src
 
 ## 🛣️ 로드맵
 
-- [x] **Step 1** — 프론트엔드 · 공통 이벤트 스키마 · DEMO 시뮬레이션 엔진 · Cloudflare Pages 배포
+- [x] **Step 1** — 프론트엔드 · 공통 이벤트 스키마 · DEMO 시뮬레이션 엔진 · Cloudflare Workers 배포
 - [x] **Step 2** — Docker 브로커 스택(Kafka KRaft · Redis · RabbitMQ) + Spring Boot 프로듀서/컨슈머 · SSE 중계
 - [x] **Step 3** — k6 실측 벤치마크 및 결과 기재
 
-<sub>공개 사이트는 Cloudflare Pages(무료)에서 DEMO 모드로 동작하고, 실제 브로커 스택은 비용 없이 로컬 Docker에서만 실행합니다.</sub>
+<sub>공개 사이트는 Cloudflare Workers(무료)에서 DEMO 모드로 동작하고, 실제 브로커 스택은 비용 없이 로컬 Docker에서만 실행합니다.</sub>

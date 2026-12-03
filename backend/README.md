@@ -19,7 +19,7 @@ cd backend
 - RabbitMQ console: http://localhost:15672 (guest / guest)
 - Tests: `./gradlew test` (no brokers needed; connections are opened lazily)
 
-The frontend dev server (`http://localhost:5173`) and `https://krr-pulse.pages.dev` are allowed by
+The frontend dev server (`http://localhost:5173`) and `https://krr-pulse.hoy9209.workers.dev` are allowed by
 CORS. Change `krr.cors.allowed-origin-patterns` in `src/main/resources/application.yml` for other
 origins. Browsers allow an `https` page to call `http://localhost`, so the Pages site can switch to
 LIVE mode when this backend runs on the viewer's own machine.
