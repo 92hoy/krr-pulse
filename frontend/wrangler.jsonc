@@ -1,0 +1,13 @@
+// Same config for when Workers Builds uses `frontend` as the root directory.
+{
+  
+  "name": "krr-pulse",
+  "compatibility_date": "2026-12-01",
+  "build": {
+    "command": "npm ci && npm run build"
+  },
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}
