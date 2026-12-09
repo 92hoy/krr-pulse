@@ -7,6 +7,7 @@ import { IsolationComparison } from '../components/compare/IsolationComparison';
 import { ReplayComparison } from '../components/compare/ReplayComparison';
 import { SpikeComparison } from '../components/compare/SpikeComparison';
 import { BrokerLogo } from '../components/icons';
+import { EasyCallout } from '../components/EasyCallout';
 import { Term } from '../components/Term';
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import { Code, PageIntro } from './ExperimentLayout';
@@ -48,6 +49,7 @@ export function RacePage({ state, actions }: PageProps) {
           </>
         }
       />
+      <EasyCallout route="race" />
       <TopControlBar
         state={state}
         actions={{
@@ -75,6 +77,7 @@ export function ReplayPage({ state, actions }: PageProps) {
         title="이미 처리한 메시지를 다시 읽을 수 있을까?"
         description="장애 후 누락 구간 재처리, 새 서비스의 과거 데이터 백필처럼 ‘지나간 메시지’가 다시 필요할 때 세 브로커가 무엇을 돌려줄 수 있는지 비교합니다."
       />
+      <EasyCallout route="replay" />
       <ReplayComparison replay={state.replay} onReplay={actions.replay} />
       <Takeaways
         rows={[
@@ -100,6 +103,7 @@ export function SpikePage({ state, actions }: PageProps) {
           </>
         }
       />
+      <EasyCallout route="spike" />
       <SpikeComparison spike={state.spike} onSpike={actions.spike} />
       <Takeaways
         rows={[
@@ -126,6 +130,7 @@ export function IsolationPage({ state, actions, onOpenDlq }: PageProps & { onOpe
           </>
         }
       />
+      <EasyCallout route="isolation" />
       <IsolationComparison dlq={state.dlq} onPoison={actions.poison} onReplay={actions.dlqReplay} onOpen={onOpenDlq} />
       <Takeaways
         rows={[

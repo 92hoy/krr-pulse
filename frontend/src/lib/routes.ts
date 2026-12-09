@@ -32,6 +32,12 @@ export const LAB_ROUTES: RouteDef[] = [
 
 export const sectionOf = (r: RouteId): SectionId => (r === 'overview' || r === 'code' ? r : 'lab');
 
+export const routeHash = (r: RouteId): string => {
+  if (r === 'overview') return '#/';
+  if (r === 'code') return '#/code';
+  return LAB_ROUTES.find((item) => item.id === r)?.hash ?? '#/lab/race';
+};
+
 const LAB_IDS = LAB_ROUTES.map((r) => r.id);
 const LEGACY: Record<string, RouteId> = { kafka: 'replay', redis: 'spike', rabbitmq: 'isolation' };
 

@@ -2,6 +2,10 @@ import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import type { BrokerId } from '../types/brokerArena';
 import type { RouteId } from '../lib/routes';
 import { BrokerLogo, RouteIcon } from '../components/icons';
+import { BenchmarkSection } from '../components/overview/BenchmarkSection';
+import { BrokerAdvisorSection } from '../components/overview/BrokerAdvisorSection';
+import { BrokerProfilesSection } from '../components/overview/BrokerProfilesSection';
+import { QuickConceptBanner } from '../components/overview/QuickConceptBanner';
 
 const EXPERIMENTS: { hash: string; route: RouteId; eyebrow: string; title: string; text: string }[] = [
   {
@@ -98,6 +102,8 @@ export function OverviewPage() {
         </div>
       </section>
 
+      <QuickConceptBanner />
+
       <section aria-labelledby="exp-title">
         <h2 id="exp-title" className="px-1 text-lg font-semibold text-white">
           실험 4가지 · 모두 세 브로커 동시 비교
@@ -125,6 +131,12 @@ export function OverviewPage() {
           ))}
         </div>
       </section>
+
+      <BrokerProfilesSection />
+
+      <BrokerAdvisorSection />
+
+      <BenchmarkSection />
 
       <section className="card p-5 sm:p-6" aria-labelledby="cmp-title">
         <h2 id="cmp-title" className="text-lg font-semibold text-white">
