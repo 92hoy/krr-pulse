@@ -1,3 +1,5 @@
+import { ArrowRight, Compass, FlaskConical, Gauge, Layers } from 'lucide-react';
+import { useState, type ComponentType } from 'react';
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import type { BrokerId } from '../types/brokerArena';
 import type { RouteId } from '../lib/routes';
@@ -6,6 +8,21 @@ import { BenchmarkSection } from '../components/overview/BenchmarkSection';
 import { BrokerAdvisorSection } from '../components/overview/BrokerAdvisorSection';
 import { BrokerProfilesSection } from '../components/overview/BrokerProfilesSection';
 import { QuickConceptBanner } from '../components/overview/QuickConceptBanner';
+
+type OverviewTabId = 'experiments' | 'profiles' | 'advisor' | 'benchmark';
+
+const OVERVIEW_TABS: {
+  id: OverviewTabId;
+  label: string;
+  badge: string;
+  desc: string;
+  icon: ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'experiments', label: '실험 4가지', badge: '4종', desc: '동시 레이스 · 재처리 · 스파이크 · 격리', icon: FlaskConical },
+  { id: 'profiles', label: '장단점 · 실사용', badge: '3종', desc: 'Kafka · Redis · RabbitMQ 선택 기준', icon: Layers },
+  { id: 'advisor', label: '브로커 추천 진단', badge: '4문항', desc: '내 서비스 조건으로 1순위 찾기', icon: Compass },
+  { id: 'benchmark', label: 'k6 실측 · 비교표', badge: '실측', desc: '로컬 Docker 50 VU 결과 & 스펙표', icon: Gauge },
+];
 
 const EXPERIMENTS: { hash: string; route: RouteId; eyebrow: string; title: string; text: string }[] = [
   {
@@ -60,9 +77,13 @@ const COMPARE: { label: string; values: Record<BrokerId, string> }[] = [
 const BROKER_ORDER: BrokerId[] = ['KAFKA', 'REDIS_STREAMS', 'RABBITMQ'];
 
 export function OverviewPage() {
+  const [activeTab, setActiveTab] = useState<OverviewTabId>('experiments');
+  const activeIdx = OVERVIEW_TABS.findIndex((t) => t.id === activeTab);
+  const nextTab = OVERVIEW_TABS[(activeIdx + 1) % OVERVIEW_TABS.length];
+
   return (
-    <div className="flex flex-col gap-8">
-      <section className="card relative overflow-hidden px-5 py-10 sm:px-10 sm:py-14">
+    <div className="flex flex-col gap-5">
+      <section className="card relative overflow-hidden px-5 py-7 sm:px-9 sm:py-10">
         <div
           aria-hidden
           className="pointer-events-none absolute -top-32 right-[-10%] h-80 w-[70%] bg-[radial-gradient(closest-side,rgb(99_102_241/0.22),transparent),radial-gradient(closest-side,rgb(16_185_129/0.14),transparent)] blur-2xl"
@@ -70,31 +91,35 @@ export function OverviewPage() {
         <div className="relative max-w-3xl">
           <div className="flex flex-wrap gap-2 text-xs font-semibold">
             {BROKER_ORDER.map((b) => (
-              <span key={b} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${BROKER_TONE[b].border} ${BROKER_TONE[b].soft} ${BROKER_TONE[b].text}`}>
+              <span
+                key={b}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${BROKER_TONE[b].border} ${BROKER_TONE[b].soft} ${BROKER_TONE[b].text}`}
+              >
                 <BrokerLogo broker={b} className="h-3.5 w-3.5" />
                 {BROKER_META[b].name}
               </span>
             ))}
           </div>
-          <h1 className="mt-5 text-3xl font-bold leading-tight tracking-tight text-white sm:text-5xl">
-            동시 주문 2,000건이 몰리면,
-            <br />
-            <span className="bg-gradient-to-r from-kafka via-redis to-rabbit bg-clip-text text-transparent">세 브로커는 어떻게 다를까?</span>
+          <h1 className="mt-4 text-2xl font-bold leading-tight tracking-tight text-white sm:text-4xl">
+            동시 주문 2,000건이 몰리면,{' '}
+            <span className="bg-gradient-to-r from-kafka via-redis to-rabbit bg-clip-text text-transparent">
+              세 브로커는 어떻게 다를까?
+            </span>
           </h1>
-          <p className="mt-4 text-sm leading-relaxed text-slate-400 sm:text-base">
+          <p className="mt-3 text-sm leading-relaxed text-slate-400 sm:text-[15px]">
             같은 부하에서 처리량과 대기열을 실시간으로 비교하고, 속도만으로는 보이지 않는 각 브로커의 설계상 강점(로그 재처리 · 초저지연 · DLQ
             격리/복구)을 버튼 한 번으로 직접 실행해 보는 관제 대시보드입니다.
           </p>
-          <div className="mt-7 flex flex-col gap-2.5 sm:flex-row">
+          <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
             <a
               href="#/lab/race"
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-kafka via-redis to-rabbit px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_30px_-10px_rgb(99_102_241/0.7)] hover:brightness-110"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-kafka via-redis to-rabbit px-5 py-2.5 text-sm font-semibold text-white shadow-[0_8px_30px_-10px_rgb(99_102_241/0.7)] hover:brightness-110"
             >
               ⚡ 레이스 시작하기
             </a>
             <a
               href="#/lab/isolation"
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-elevated px-5 py-3 text-sm font-semibold text-slate-200 hover:border-line-focus"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-elevated px-5 py-2.5 text-sm font-semibold text-slate-200 hover:border-line-focus"
             >
               장애 복구 시연 보기 →
             </a>
@@ -104,96 +129,164 @@ export function OverviewPage() {
 
       <QuickConceptBanner />
 
-      <section aria-labelledby="exp-title">
-        <h2 id="exp-title" className="px-1 text-lg font-semibold text-white">
-          실험 4가지 · 모두 세 브로커 동시 비교
-        </h2>
-        <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {EXPERIMENTS.map((e) => (
-            <a key={e.hash} href={e.hash} className="card group flex flex-col p-5 transition hover:border-line-focus">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-400">{e.eyebrow}</span>
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-elevated text-slate-200 group-hover:text-white" aria-hidden>
-                  <RouteIcon route={e.route} className="h-[18px] w-[18px]" />
+      {/* Overview section switcher: makes all 4 contents immediately visible without scrolling */}
+      <div
+        role="tablist"
+        aria-label="개요 콘텐츠 탐색"
+        className="grid grid-cols-2 gap-2 rounded-2xl border border-line bg-surface/90 p-1.5 lg:grid-cols-4"
+      >
+        {OVERVIEW_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = tab.id === activeTab;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.id)}
+              className={`relative flex flex-col items-start rounded-xl border px-3.5 py-2.5 text-left transition ${
+                active
+                  ? 'border-line-focus bg-elevated text-white shadow-sm'
+                  : 'border-transparent bg-transparent text-slate-400 hover:bg-white/[0.03] hover:text-slate-200'
+              }`}
+            >
+              <div className="flex w-full items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold sm:text-sm">
+                  <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-indigo-300' : 'text-slate-500'}`} aria-hidden />
+                  <span>{tab.label}</span>
+                </span>
+                <span
+                  className={`num rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                    active ? 'bg-kafka/20 text-indigo-200' : 'bg-canvas/70 text-slate-500'
+                  }`}
+                >
+                  {tab.badge}
                 </span>
               </div>
-              <h3 className="mt-3 font-semibold text-white">{e.title}</h3>
-              <p className="mt-1.5 flex-1 text-sm leading-relaxed text-slate-400">{e.text}</p>
-              <div className="mt-4 flex items-center justify-between">
-                <span className="text-sm font-medium text-slate-300 group-hover:text-white">실행해 보기 →</span>
-                <span className="flex gap-1.5" aria-label="세 브로커 비교">
-                  {BROKER_ORDER.map((b) => (
-                    <BrokerLogo key={b} broker={b} className="h-3.5 w-3.5" />
-                  ))}
-                </span>
-              </div>
-            </a>
-          ))}
-        </div>
-      </section>
+              <span className="mt-1 hidden truncate text-[11px] text-slate-500 sm:block">{tab.desc}</span>
+              {active && (
+                <span
+                  aria-hidden
+                  className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-gradient-to-r from-kafka via-redis to-rabbit"
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
 
-      <BrokerProfilesSection />
-
-      <BrokerAdvisorSection />
-
-      <BenchmarkSection />
-
-      <section className="card p-5 sm:p-6" aria-labelledby="cmp-title">
-        <h2 id="cmp-title" className="text-lg font-semibold text-white">
-          한눈에 보는 비교
-        </h2>
-        {/* Desktop: table · Mobile: stacked cards */}
-        <table className="mt-4 hidden w-full text-sm md:table">
-          <thead>
-            <tr className="text-left text-xs uppercase tracking-wider text-slate-500">
-              <th className="w-36 pb-3 font-medium" />
-              {BROKER_ORDER.map((b) => (
-                <th key={b} className={`pb-3 font-semibold normal-case tracking-normal ${BROKER_TONE[b].text}`}>
-                  <span className="inline-flex items-center gap-1.5">
-                    <BrokerLogo broker={b} className="h-4 w-4" />
-                    {BROKER_META[b].name}
-                  </span>
-                </th>
+      {/* Active tab panel */}
+      <div key={activeTab} role="tabpanel" className="animate-feed-in flex flex-col gap-5">
+        {activeTab === 'experiments' && (
+          <section aria-labelledby="exp-title">
+            <h2 id="exp-title" className="sr-only">
+              실험 4가지 · 모두 세 브로커 동시 비교
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {EXPERIMENTS.map((e) => (
+                <a key={e.hash} href={e.hash} className="card group flex flex-col p-5 transition hover:border-line-focus">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-400">{e.eyebrow}</span>
+                    <span
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-elevated text-slate-200 group-hover:text-white"
+                      aria-hidden
+                    >
+                      <RouteIcon route={e.route} className="h-[18px] w-[18px]" />
+                    </span>
+                  </div>
+                  <h3 className="mt-3 font-semibold text-white">{e.title}</h3>
+                  <p className="mt-1.5 flex-1 text-sm leading-relaxed text-slate-400">{e.text}</p>
+                  <div className="mt-4 flex items-center justify-between">
+                    <span className="text-sm font-medium text-slate-300 group-hover:text-white">실행해 보기 →</span>
+                    <span className="flex gap-1.5" aria-label="세 브로커 비교">
+                      {BROKER_ORDER.map((b) => (
+                        <BrokerLogo key={b} broker={b} className="h-3.5 w-3.5" />
+                      ))}
+                    </span>
+                  </div>
+                </a>
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            {COMPARE.map((row) => (
-              <tr key={row.label} className="border-t border-line">
-                <th className="py-3 text-left font-medium text-slate-400">{row.label}</th>
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'profiles' && <BrokerProfilesSection />}
+
+        {activeTab === 'advisor' && <BrokerAdvisorSection />}
+
+        {activeTab === 'benchmark' && (
+          <>
+            <BenchmarkSection />
+            <section className="card p-5 sm:p-6" aria-labelledby="cmp-title">
+              <h2 id="cmp-title" className="text-lg font-semibold text-white">
+                한눈에 보는 스펙 비교
+              </h2>
+              {/* Desktop: table · Mobile: stacked cards */}
+              <table className="mt-4 hidden w-full text-sm md:table">
+                <thead>
+                  <tr className="text-left text-xs uppercase tracking-wider text-slate-500">
+                    <th className="w-36 pb-3 font-medium" />
+                    {BROKER_ORDER.map((b) => (
+                      <th key={b} className={`pb-3 font-semibold normal-case tracking-normal ${BROKER_TONE[b].text}`}>
+                        <span className="inline-flex items-center gap-1.5">
+                          <BrokerLogo broker={b} className="h-4 w-4" />
+                          {BROKER_META[b].name}
+                        </span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {COMPARE.map((row) => (
+                    <tr key={row.label} className="border-t border-line">
+                      <th className="py-3 text-left font-medium text-slate-400">{row.label}</th>
+                      {BROKER_ORDER.map((b) => (
+                        <td key={b} className="py-3 pr-4 text-slate-200">
+                          {row.values[b]}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="mt-4 grid gap-3 md:hidden">
                 {BROKER_ORDER.map((b) => (
-                  <td key={b} className="py-3 pr-4 text-slate-200">
-                    {row.values[b]}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="mt-4 grid gap-3 md:hidden">
-          {BROKER_ORDER.map((b) => (
-            <div key={b} className="rounded-xl border border-line bg-elevated/60 p-4">
-              <div className={`flex items-center gap-2 font-semibold ${BROKER_TONE[b].text}`}>
-                <BrokerLogo broker={b} className="h-4 w-4" />
-                {BROKER_META[b].name}
-              </div>
-              <dl className="mt-2 space-y-1.5 text-sm">
-                {COMPARE.map((row) => (
-                  <div key={row.label} className="flex justify-between gap-3">
-                    <dt className="shrink-0 text-slate-500">{row.label}</dt>
-                    <dd className="text-right text-slate-200">{row.values[b]}</dd>
+                  <div key={b} className="rounded-xl border border-line bg-elevated/60 p-4">
+                    <div className={`flex items-center gap-2 font-semibold ${BROKER_TONE[b].text}`}>
+                      <BrokerLogo broker={b} className="h-4 w-4" />
+                      {BROKER_META[b].name}
+                    </div>
+                    <dl className="mt-2 space-y-1.5 text-sm">
+                      {COMPARE.map((row) => (
+                        <div key={row.label} className="flex justify-between gap-3">
+                          <dt className="shrink-0 text-slate-500">{row.label}</dt>
+                          <dd className="text-right text-slate-200">{row.values[b]}</dd>
+                        </div>
+                      ))}
+                    </dl>
                   </div>
                 ))}
-              </dl>
-            </div>
-          ))}
-        </div>
-      </section>
+              </div>
+            </section>
+          </>
+        )}
 
-      <p className="px-1 text-xs leading-relaxed text-slate-500">
-        ℹ️ 공개 사이트는 백엔드 없이 브라우저 내장 DEMO 엔진으로 동작하며, 화면의 수치는 브로커별 특성을 표현한 시뮬레이션 값입니다. 로컬 Docker로 백엔드를
-        띄우면 같은 화면이 실제 브로커에 연결된 LIVE 모드로 전환됩니다.
-      </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+          <p className="max-w-2xl text-xs leading-relaxed text-slate-500">
+            ℹ️ 공개 사이트는 브라우저 내장 DEMO 엔진으로 동작하며, 로컬 Docker 백엔드를 띄우면 LIVE 모드로 자동 전환됩니다.
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveTab(nextTab.id)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-line bg-elevated/70 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-line-focus hover:text-white"
+          >
+            <span>다음: {nextTab.label}</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
+
