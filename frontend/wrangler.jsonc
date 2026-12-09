@@ -1,15 +1,34 @@
 // Same config for when Workers Builds uses `frontend` as the root directory.
 {
-  
   "name": "krr-pulse",
-  "compatibility_date": "2026-12-01",
+  "main": "../worker/index.ts",
+  "compatibility_date": "2026-12-07",
   "build": {
     "command": "npm ci && npm run build"
   },
   // Needed by `wrangler preview`, which Workers Builds runs for non-production branches.
   "previews": {},
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ]
 }
+

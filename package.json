@@ -1,10 +1,12 @@
 {
   "name": "krr-pulse",
   "private": true,
+  "type": "module",
   "description": "Root scripts so hosted builds (Cloudflare) work from the repository root.",
   "scripts": {
     "build": "npm --prefix frontend ci && npm --prefix frontend run build",
-    "dev": "npm --prefix frontend run dev"
+    "dev": "npm --prefix frontend run dev",
+    "test:worker": "node --experimental-strip-types --test worker/security.test.ts"
   },
   "engines": {
     "node": ">=22.12"

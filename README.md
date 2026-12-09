@@ -10,9 +10,11 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS_4-06B6D4?logo=tailwindcss&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring_Boot_4-6DB33F?logo=springboot&logoColor=white)
 ![Apache Kafka](https://img.shields.io/badge/Apache_Kafka-231F20?logo=apachekafka&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis_Streams-DC382D?logo=redis&logoColor=white)
 ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-FF6600?logo=rabbitmq&logoColor=white)
+![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-F38020?logo=cloudflareworkers&logoColor=white)
 
 <img src="docs/race.gif" alt="KRR Pulse race demo" width="820" />
 
@@ -73,11 +75,19 @@ UI 컴포넌트 ─┤                                                          
 - **단일 이벤트 스키마** — SSE와 DEMO 엔진이 같은 envelope(`eventId · eventType · runId · elapsedMs · payload`)를 사용합니다. → [`brokerArena.ts`](frontend/src/types/brokerArena.ts)
 - **runId 필터링** — 실행마다 고유 `runId`를 발급하고 이전 실행의 잔류 이벤트를 버립니다. 재연결 시 중복 이벤트는 `eventId`로 제거합니다.
 
+## 🛡️ 공개 배포 보안 (Cloudflare Workers Edge)
+
+공개 사이트(`workers.dev`)는 정적 자산 응답 전에 Worker 미들웨어([`worker/index.ts`](worker/index.ts), [`worker/security.ts`](worker/security.ts))가 모든 요청을 먼저 검사합니다.
+
+- **WAF 5개 규칙** — 허용 메서드(`GET · HEAD · OPTIONS`) 외 차단(`405`), 민감/스캔 경로(`/.env`, `/.git`, `/wp-admin`, `.php`, `.sql` 등) 차단(`403`), 빈 UA·보안 스캐너(`sqlmap`, `nikto`, `nuclei` 등) 차단(`403`), 경로 탐색·XSS·SQLi·명령어 인젝션 패턴 차단(`403`), 과도한 URL 길이(`414`)·`HTTP/1.0`·비정상 `X-Forwarded-Host` 차단
+- **Rate Limiting 1개 규칙** — Workers Rate Limiting Binding(`RATE_LIMITER`)으로 클라이언트 IP당 **60초 120회** 초과 시 `429 Too Many Requests` (`Retry-After: 60`) 반환
+- **보안 응답 헤더 & 관측성** — `CSP`, `HSTS`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` 자동 부여 및 차단 이벤트 JSON 로깅
+
 ## 📊 벤치마크
 
 k6로 2,000건 주문을 50 VU가 HTTP로 인가한 실측값입니다 (2026-12-03, 4 vCPU Linux 컨테이너, 로컬 Docker 브로커).
 원본 출력과 해석, 재현 방법은 [load-test/RESULTS.md](load-test/RESULTS.md)를 참고하세요.
-측정 환경이 다르면 수치도 달라지므로, 본인 장비에서 `./load-test/run-all.sh`로 다시 측정해 교체하는 것을 권장합니다.
+측정 환경에 따라 수치가 달라질 수 있으며, `./load-test/run-all.sh`로 동일 조건을 재현할 수 있습니다.
 DEMO 화면의 수치는 브로커별 특성을 표현한 **시뮬레이션 프로파일이며 실측값이 아닙니다.**
 
 | 브로커 | 평균 TPS | p95 지연 (E2E) | 완주 시간 | +50ms 지연 시 |
@@ -90,39 +100,58 @@ DEMO 화면의 수치는 브로커별 특성을 표현한 **시뮬레이션 프�
 
 ## 🚀 로컬 실행
 
+### 1. 프론트엔드 (DEMO 모드 — 브로커 불필요)
+
 ```bash
 git clone https://github.com/92hoy/krr-pulse.git
-cd krr-pulse/frontend
-npm install
-npm run dev            # http://localhost:5173  (DEMO 모드)
+cd krr-pulse
+npm --prefix frontend ci
+npm run dev            # http://localhost:5173
 ```
 
-LIVE 모드는 백엔드(Step 2)를 띄운 뒤 `VITE_API_BASE_URL=http://localhost:8080`을 설정하거나, 주소창에 `?api=http://localhost:8080`을 붙이면 됩니다. `?mode=demo`는 항상 DEMO로 고정합니다.
+### 2. 백엔드 + 브로커 스택 (LIVE 모드)
+
+```bash
+# 루트에서 Kafka(KRaft) · Redis · RabbitMQ 실행
+docker compose -f docker/docker-compose.yml up -d
+
+# Spring Boot 4 백엔드 실행 (http://localhost:8080)
+cd backend && ./gradlew bootRun
+```
+
+백엔드를 띄운 뒤 프론트엔드에 `VITE_API_BASE_URL=http://localhost:8080`을 설정하거나, 공개 사이트 주소창에 `?api=http://localhost:8080`을 붙이면 LIVE 모드로 전환됩니다. `?mode=demo`는 항상 DEMO로 고정합니다.
+자세한 API 명세와 테스트 방법은 [backend/README.md](backend/README.md) · [load-test/README.md](load-test/README.md)를 참고하세요.
+
+### 3. Worker 보안 규칙 테스트
+
+```bash
+npm run test:worker
+```
 
 ## 🗂️ 프로젝트 구조
 
 ```
-frontend/src
-├── types/brokerArena.ts            # 공통 SSE 이벤트 스키마 · UI 상태 타입
-├── engine/
-│   ├── demoSimulationEngine.ts     # 백엔드 없이 모든 시나리오를 재현하는 시뮬레이터
-│   └── sseClient.ts                # SSE 연결 · 재연결 · 중복 제거 + LIVE REST 명령
-├── hooks/useBrokerArena.ts         # 모드 감지 · runId 관리 · 이벤트 → 상태 리듀서
-├── pages/                          # 개요 · 실험 4종 · 코드 (해시 라우팅 #/lab/*, #/code)
-├── content/                        # 시연 코드 스니펫 · 상황별 예시 · 용어 사전
-└── components/
-    ├── layout/SiteHeader.tsx       # 헤더 · 데스크톱 내비 · 모바일 하단 탭바 · 푸터
-    ├── Term.tsx                    # 탭/호버 용어 툴팁 (모바일 대응)
-    ├── TopControlBar.tsx           # 발사 · 지연 · 리셋 · 모드/상태 표시
-    ├── RaceComparisonSection.tsx   # 레이스 레인 · 마일스톤 피드 · 완주 결과
-    ├── compare/                    # 재처리 · 스파이크 · 장애 격리 3-브로커 비교
-    └── dlq/DlqDetailDrawer.tsx     # DLQ 페이로드 JSON 검사 · 일괄 복구 패널
+krr-pulse/
+├── frontend/src/
+│   ├── types/brokerArena.ts            # 공통 SSE 이벤트 스키마 · UI 상태 타입
+│   ├── engine/                         # DEMO 시뮬레이터 · SSE 클라이언트 · LIVE REST 명령
+│   ├── hooks/useBrokerArena.ts         # 모드 감지 · runId 관리 · 이벤트 → 상태 리듀서
+│   ├── pages/                          # 개요 · 실험 4종 · 코드 (해시 라우팅 #/lab/*, #/code)
+│   ├── content/                        # 시연 코드 스니펫 · 상황별 예시 · 용어 사전
+│   └── components/                     # 레이아웃 · 툴팁 · 레이스/재처리/스파이크/격리 UI · DLQ 드로어
+├── backend/                            # Spring Boot 4 (Java 21) 프로듀서/컨슈머 · SSE 중계 → backend/README.md
+├── docker/docker-compose.yml           # Kafka KRaft · Redis · RabbitMQ 로컬 스택
+├── load-test/                          # k6 부하 테스트 스크립트 · 실측 결과 → load-test/RESULTS.md
+├── worker/                             # Cloudflare Workers 엣지 WAF(5) · Rate Limiting(1) · 테스트
+└── wrangler.jsonc                      # Cloudflare Workers 배포 · Assets · Rate Limiting 설정
 ```
 
 ## 🛣️ 로드맵
 
 - [x] **Step 1** — 프론트엔드 · 공통 이벤트 스키마 · DEMO 시뮬레이션 엔진 · Cloudflare Workers 배포
-- [x] **Step 2** — Docker 브로커 스택(Kafka KRaft · Redis · RabbitMQ) + Spring Boot 프로듀서/컨슈머 · SSE 중계
+- [x] **Step 2** — Docker 브로커 스택(Kafka KRaft · Redis · RabbitMQ) + Spring Boot 4 프로듀서/컨슈머 · SSE 중계
 - [x] **Step 3** — k6 실측 벤치마크 및 결과 기재
+- [x] **Step 4** — Cloudflare Workers 엣지 WAF 5개 규칙 · IP Rate Limiting 1개 규칙 · 보안 헤더 적용
 
 <sub>공개 사이트는 Cloudflare Workers(무료)에서 DEMO 모드로 동작하고, 실제 브로커 스택은 비용 없이 로컬 Docker에서만 실행합니다.</sub>
+

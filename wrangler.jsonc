@@ -1,16 +1,35 @@
-// Cloudflare Workers (static assets) config for the public DEMO site.
+// Cloudflare Workers (Worker security middleware + static assets) config for the public DEMO site.
 // Used when the repo is connected with Workers Builds from the repository root.
 {
-  
   "name": "krr-pulse",
-  "compatibility_date": "2026-12-01",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-07",
   "build": {
     "command": "npm run build"
   },
   // Needed by `wrangler preview`, which Workers Builds runs for non-production branches.
   "previews": {},
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "assets": {
     "directory": "./frontend/dist",
-    "not_found_handling": "single-page-application"
-  }
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ]
 }
+
