@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Copy, ExternalLink } from 'lucide-react';
 import { Fragment, useState, type ReactNode } from 'react';
 import { BrokerBadge, BrokerLogo } from '../components/icons';
+import { EasyCallout } from '../components/EasyCallout';
 import { REPO_URL } from '../components/layout/SiteHeader';
 import { EXAMPLES } from '../content/examples';
 import { SNIPPETS, type Snippet } from '../content/snippets';
@@ -129,6 +130,8 @@ export function CodePage() {
         title="브로커별 시연 코드"
         description="실험에서 쓰는 기능이 실제로 어떤 API 호출로 구현되는지, 백엔드 코드에서 핵심만 추려 보여 줍니다. 항목을 누르면 코드가 펼쳐집니다."
       />
+
+      <EasyCallout route="code" />
 
       <div className="grid grid-cols-3 gap-2" role="tablist" aria-label="브로커 선택">
         {SNIPPETS.map((g) => {

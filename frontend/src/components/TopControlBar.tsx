@@ -87,6 +87,37 @@ export function TopControlBar({ state, actions }: { state: ArenaState; actions: 
         )}
       </div>
 
+      <div className="relative mt-3 flex flex-wrap items-center gap-2 border-t border-line/60 pt-3">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">실무 상황 프리셋</span>
+        <button
+          type="button"
+          disabled={running}
+          onClick={async () => {
+            await actions.toggleConsumerDelay(false);
+            await actions.fireRace();
+          }}
+          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-canvas/60 px-3 py-1 text-xs font-medium text-slate-300 transition hover:border-line-focus hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <span aria-hidden>🛒</span> 선착순 타임세일 (지연 OFF)
+        </button>
+        <button
+          type="button"
+          disabled={running}
+          onClick={async () => {
+            await actions.toggleConsumerDelay(true);
+            await actions.fireRace();
+          }}
+          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-canvas/60 px-3 py-1 text-xs font-medium text-slate-300 transition hover:border-warning/40 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <span aria-hidden>💳</span> PG 결제 API 지연 (+{CONSUMER_DELAY_MS}ms)
+        </button>
+        <a
+          href="#/lab/isolation"
+          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-canvas/60 px-3 py-1 text-xs font-medium text-slate-400 transition hover:border-line-focus hover:text-white"
+        >
+          <span aria-hidden>🛡️</span> 불량 주문 격리 체험 →
+        </a>
+      </div>
     </section>
   );
 }

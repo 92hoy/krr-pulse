@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { DlqDetailDrawer } from './components/dlq/DlqDetailDrawer';
 import { BottomNav, SiteFooter, SiteHeader } from './components/layout/SiteHeader';
 import { useBrokerArena } from './hooks/useBrokerArena';
+import { EasyGuideProvider } from './hooks/useEasyGuide';
 import { useHashRoute } from './lib/routes';
 import { IsolationPage, RacePage, ReplayPage, SpikePage } from './pages/ExperimentPages';
 import type { BrokerId } from './types/brokerArena';
@@ -20,6 +21,7 @@ export default function App() {
   }, []);
 
   return (
+    <EasyGuideProvider>
     <div className="relative flex min-h-screen flex-col">
       <div
         aria-hidden
@@ -62,5 +64,6 @@ export default function App() {
         onReplay={actions.dlqReplay}
       />
     </div>
+    </EasyGuideProvider>
   );
 }

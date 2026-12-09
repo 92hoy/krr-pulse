@@ -1,3 +1,5 @@
+import { BookOpen } from 'lucide-react';
+import { useEasyGuide } from '../../hooks/useEasyGuide';
 import { LAB_ROUTES, SECTIONS, sectionOf, type RouteId } from '../../lib/routes';
 import { BROKERS, type ArenaState } from '../../types/brokerArena';
 import { RouteIcon } from '../icons';
@@ -31,6 +33,7 @@ function GitHubIcon() {
 export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState }) {
   const running = runningRoutes(state);
   const section = sectionOf(route);
+  const { easyMode, toggleEasyMode } = useEasyGuide();
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-canvas/80 backdrop-blur-xl">
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:h-16 sm:px-6">
@@ -64,6 +67,23 @@ export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleEasyMode}
+            aria-pressed={easyMode}
+            title="전문 용어 설명을 유지한 채 비유·입문 가이드를 함께 표시합니다"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+              easyMode
+                ? 'border-kafka/40 bg-kafka/15 text-indigo-200'
+                : 'border-line bg-elevated/60 text-slate-400 hover:border-line-focus hover:text-slate-100'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" aria-hidden />
+            <span className="hidden sm:inline">쉬운 설명</span>
+            <span className={`num text-[10px] ${easyMode ? 'text-indigo-200' : 'text-slate-500'}`}>
+              {easyMode ? 'ON' : 'OFF'}
+            </span>
+          </button>
           <ModeBadge state={state} />
           <a
             href={REPO_URL}
