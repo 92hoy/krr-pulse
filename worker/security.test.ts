@@ -43,6 +43,7 @@ function makeEnv(rateLimitAllowed = true): Env {
         return { success: rateLimitAllowed };
       },
     },
+    GEMINI_API_KEY: '',
   };
 }
 

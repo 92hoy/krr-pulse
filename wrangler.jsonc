@@ -5,7 +5,7 @@
   "main": "./worker/index.ts",
   "compatibility_date": "2026-12-07",
   "build": {
-    "command": "npm run build"
+    "command": "npm ci && npm run build"
   },
   // Needed by `wrangler preview`, which Workers Builds runs for non-production branches.
   "previews": {},

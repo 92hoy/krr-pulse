@@ -16,6 +16,8 @@ export interface AssetsBinding {
 export interface Env {
   ASSETS: AssetsBinding;
   RATE_LIMITER: RateLimitBinding;
+  /** Set with `npx wrangler secret put GEMINI_API_KEY` (never committed). */
+  GEMINI_API_KEY: string;
 }
 
 const RATE_LIMIT_MAX_REQUESTS = 120;
