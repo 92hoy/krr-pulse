@@ -79,9 +79,25 @@ UI 컴포넌트 ─┤                                                          
 
 공개 사이트(`workers.dev`)는 정적 자산 응답 전에 Worker 미들웨어([`worker/index.ts`](worker/index.ts), [`worker/security.ts`](worker/security.ts))가 모든 요청을 먼저 검사합니다.
 
-- **WAF 5개 규칙** — 허용 메서드(`GET · HEAD · OPTIONS`) 외 차단(`405`), 민감/스캔 경로(`/.env`, `/.git`, `/wp-admin`, `.php`, `.sql` 등) 차단(`403`), 빈 UA·보안 스캐너(`sqlmap`, `nikto`, `nuclei` 등) 차단(`403`), 경로 탐색·XSS·SQLi·명령어 인젝션 패턴 차단(`403`), 과도한 URL 길이(`414`)·`HTTP/1.0`·비정상 `X-Forwarded-Host` 차단
+- **WAF 5개 규칙** — 허용 메서드(`GET · HEAD · OPTIONS`, AI 엔드포인트 2곳만 `POST`) 외 차단(`405`), 민감/스캔 경로(`/.env`, `/.git`, `/wp-admin`, `.php`, `.sql` 등) 차단(`403`), 빈 UA·보안 스캐너(`sqlmap`, `nikto`, `nuclei` 등) 차단(`403`), 경로 탐색·XSS·SQLi·명령어 인젝션 패턴 차단(`403`), 과도한 URL 길이(`414`)·`HTTP/1.0`·비정상 `X-Forwarded-Host` 차단
 - **Rate Limiting 1개 규칙** — Workers Rate Limiting Binding(`RATE_LIMITER`)으로 클라이언트 IP당 **60초 120회** 초과 시 `429 Too Many Requests` (`Retry-After: 60`) 반환
 - **보안 응답 헤더 & 관측성** — `CSP`, `HSTS`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` 자동 부여 및 차단 이벤트 JSON 로깅
+
+## 🤖 AI 아키텍처 어드바이저 (Gemini)
+
+상단 두 번째 탭(`#/ai`)에서 Cloudflare Worker가 Gemini(`@google/genai`)를 호출합니다.
+
+| 엔드포인트 | 내용 |
+|---|---|
+| `POST /api/ai/recommend` | TPS · 순서 보장 · 유실 허용치 · 운영 여력 → Kafka / Redis Streams / RabbitMQ 중 1개 추천. `responseJsonSchema`로 형식 강제, 서버에서 Zod 검증, 입력 SHA-256 해시로 `caches.default`에 24시간 캐시 |
+| `POST /api/ai/diagnose` | 브로커별 처리량 · P99 · Payload → 병목 진단 리포트를 SSE(`text/event-stream`)로 스트리밍 |
+| `GET /api/ai/quota` | 남은 분석 횟수 |
+
+- 모델: `PRIMARY_MODEL` 실패(429 포함) 시 `FALLBACK_MODEL`로 자동 재시도 (`worker/ai.ts` 상단 상수)
+- IP당 하루 15회(LLM 호출 기준, 캐시 응답은 차감 없음), 모든 응답에 `X-RateLimit-Remaining`
+- 실시간 벤치마크 결과 하단의 **현재 지표로 AI 병목 진단받기 →** 버튼이 화면 수치를 AI 탭으로 넘깁니다.
+
+배포 전 1회: `npx wrangler secret put GEMINI_API_KEY`
 
 ## 📊 벤치마크
 
@@ -122,10 +138,10 @@ cd backend && ./gradlew bootRun
 백엔드를 띄운 뒤 프론트엔드에 `VITE_API_BASE_URL=http://localhost:8080`을 설정하거나, 공개 사이트 주소창에 `?api=http://localhost:8080`을 붙이면 LIVE 모드로 전환됩니다. `?mode=demo`는 항상 DEMO로 고정합니다.
 자세한 API 명세와 테스트 방법은 [backend/README.md](backend/README.md) · [load-test/README.md](load-test/README.md)를 참고하세요.
 
-### 3. Worker 보안 규칙 테스트
+### 3. Worker 보안 규칙 · AI API 테스트
 
 ```bash
-npm run test:worker
+npm ci && npm run typecheck:worker && npm run test:worker
 ```
 
 ## 🗂️ 프로젝트 구조
