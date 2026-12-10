@@ -8,6 +8,7 @@ import { BenchmarkSection } from '../components/overview/BenchmarkSection';
 import { BrokerAdvisorSection } from '../components/overview/BrokerAdvisorSection';
 import { BrokerProfilesSection } from '../components/overview/BrokerProfilesSection';
 import { QuickConceptBanner } from '../components/overview/QuickConceptBanner';
+import { DiagnoseHandoff } from '../components/ai/DiagnoseHandoff';
 
 type OverviewTabId = 'experiments' | 'profiles' | 'advisor' | 'benchmark';
 
@@ -76,7 +77,7 @@ const COMPARE: { label: string; values: Record<BrokerId, string> }[] = [
 
 const BROKER_ORDER: BrokerId[] = ['KAFKA', 'REDIS_STREAMS', 'RABBITMQ'];
 
-export function OverviewPage() {
+export function OverviewPage({ onDiagnose }: { onDiagnose?: () => void }) {
   const [activeTab, setActiveTab] = useState<OverviewTabId>('experiments');
   const activeIdx = OVERVIEW_TABS.findIndex((t) => t.id === activeTab);
   const nextTab = OVERVIEW_TABS[(activeIdx + 1) % OVERVIEW_TABS.length];
@@ -218,6 +219,12 @@ export function OverviewPage() {
         {activeTab === 'benchmark' && (
           <>
             <BenchmarkSection />
+            {onDiagnose && (
+              <DiagnoseHandoff
+                onDiagnose={onDiagnose}
+                hint="위 k6 실측값(또는 방금 실행한 레이스 · 스파이크 결과)을 AI 아키텍처 어드바이저로 넘겨 브로커별 병목 진단을 받습니다."
+              />
+            )}
             <section className="card p-5 sm:p-6" aria-labelledby="cmp-title">
               <h2 id="cmp-title" className="text-lg font-semibold text-white">
                 한눈에 보는 스펙 비교

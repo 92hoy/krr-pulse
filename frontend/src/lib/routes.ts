@@ -4,6 +4,21 @@ import { useEffect, useState } from 'react';
 export type RouteId = 'overview' | 'race' | 'replay' | 'spike' | 'isolation' | 'code';
 export type SectionId = 'overview' | 'lab' | 'code';
 
+/**
+ * Top-level header tabs. "실시간 벤치마크" holds every existing page
+ * (개요 · 실험 · 코드); "AI 아키텍처 어드바이저" lives at #/ai.
+ */
+export type AppTabId = 'benchmark' | 'ai';
+export type AppRoute = RouteId | 'ai';
+
+export const APP_TABS: { id: AppTabId; hash: string; label: string; short: string }[] = [
+  { id: 'benchmark', hash: '#/', label: '실시간 벤치마크', short: '벤치마크' },
+  { id: 'ai', hash: '#/ai', label: 'AI 아키텍처 어드바이저', short: 'AI 어드바이저' },
+];
+
+export const appTabOf = (r: AppRoute): AppTabId => (r === 'ai' ? 'ai' : 'benchmark');
+export const AI_HASH = '#/ai';
+
 export interface RouteDef {
   id: RouteId;
   hash: string;
@@ -41,10 +56,11 @@ export const routeHash = (r: RouteId): string => {
 const LAB_IDS = LAB_ROUTES.map((r) => r.id);
 const LEGACY: Record<string, RouteId> = { kafka: 'replay', redis: 'spike', rabbitmq: 'isolation' };
 
-const fromHash = (hash: string): RouteId => {
+const fromHash = (hash: string): AppRoute => {
   const parts = hash.replace(/^#\/?/, '').split(/[?/]/).filter(Boolean);
   const [head, sub] = parts;
   if (!head) return 'overview';
+  if (head === 'ai') return 'ai';
   if (head === 'code') return 'code';
   if (head === 'lab') return (LAB_IDS.find((id) => id === sub) ?? 'race') as RouteId;
   if (LAB_IDS.includes(head as RouteId)) return head as RouteId; // old #/race links
@@ -52,8 +68,8 @@ const fromHash = (hash: string): RouteId => {
 };
 
 /** Hash routing: no router dependency and works on any static host. */
-export function useHashRoute(): RouteId {
-  const [route, setRoute] = useState<RouteId>(() => fromHash(window.location.hash));
+export function useHashRoute(): AppRoute {
+  const [route, setRoute] = useState<AppRoute>(() => fromHash(window.location.hash));
   useEffect(() => {
     const onChange = () => {
       setRoute(fromHash(window.location.hash));

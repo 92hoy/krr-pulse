@@ -1,6 +1,6 @@
-import { BookOpen } from 'lucide-react';
+import { Activity, BookOpen, Sparkles } from 'lucide-react';
 import { useEasyGuide } from '../../hooks/useEasyGuide';
-import { LAB_ROUTES, SECTIONS, sectionOf, type RouteId } from '../../lib/routes';
+import { APP_TABS, LAB_ROUTES, SECTIONS, appTabOf, sectionOf, type AppRoute, type AppTabId, type RouteId, type SectionId } from '../../lib/routes';
 import { BROKERS, type ArenaState } from '../../types/brokerArena';
 import { RouteIcon } from '../icons';
 import { ModeBadge } from '../TopControlBar';
@@ -30,9 +30,44 @@ function GitHubIcon() {
   );
 }
 
-export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState }) {
+const sectionFor = (route: AppRoute): SectionId | null => (route === 'ai' ? null : sectionOf(route));
+
+/** Top-level header tabs: 실시간 벤치마크 (every existing page) · AI 아키텍처 어드바이저. */
+function AppTabs({ route, running, className = '' }: { route: AppRoute; running: boolean; className?: string }) {
+  const current = appTabOf(route);
+  const icon = (id: AppTabId) =>
+    id === 'ai' ? <Sparkles className="h-3.5 w-3.5" aria-hidden /> : <Activity className="h-3.5 w-3.5" aria-hidden />;
+  return (
+    <nav aria-label="상단 탭" className={`grid grid-cols-2 gap-1 rounded-xl border border-line bg-surface/80 p-1 ${className}`}>
+      {APP_TABS.map((t) => {
+        const active = t.id === current;
+        return (
+          <a
+            key={t.id}
+            href={t.id === 'benchmark' && current === 'benchmark' ? undefined : t.hash}
+            aria-current={active ? 'page' : undefined}
+            className={`relative flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-[13px] ${
+              active
+                ? t.id === 'ai'
+                  ? 'bg-kafka/20 text-indigo-100 ring-1 ring-kafka/40'
+                  : 'bg-elevated text-white ring-1 ring-line-focus'
+                : 'cursor-pointer text-slate-400 hover:bg-white/5 hover:text-slate-100'
+            }`}
+          >
+            {icon(t.id)}
+            <span className="xl:hidden">{t.short}</span>
+            <span className="hidden xl:inline">{t.label}</span>
+            {t.id === 'benchmark' && running && !active && <RunningDot />}
+          </a>
+        );
+      })}
+    </nav>
+  );
+}
+
+export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaState }) {
   const running = runningRoutes(state);
-  const section = sectionOf(route);
+  const section = sectionFor(route);
   const { easyMode, toggleEasyMode } = useEasyGuide();
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-canvas/80 backdrop-blur-xl">
@@ -45,8 +80,10 @@ export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState
           </div>
         </a>
 
-        <nav className="ml-4 hidden flex-1 items-center gap-1 md:flex" aria-label="주 메뉴">
-          {SECTIONS.map((s) => {
+        <AppTabs route={route} running={running.size > 0} className="ml-2 hidden shrink-0 sm:grid" />
+
+        <nav className={`ml-1 hidden flex-1 items-center gap-1 ${section ? 'md:flex' : ''}`} aria-label="주 메뉴">
+          {section && SECTIONS.map((s) => {
             const active = s.id === section;
             return (
               <a
@@ -58,7 +95,8 @@ export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState
                 }`}
               >
                 <RouteIcon route={s.id} />
-                {s.label}
+                <span className="hidden lg:inline">{s.label}</span>
+                <span className="sr-only lg:hidden">{s.label}</span>
                 {s.id === 'lab' && running.size > 0 && <RunningDot />}
                 {active && <span className={`absolute inset-x-3 -bottom-[13px] h-0.5 rounded-full ${TRIO}`} aria-hidden />}
               </a>
@@ -97,7 +135,11 @@ export function SiteHeader({ route, state }: { route: RouteId; state: ArenaState
         </div>
       </div>
 
-      {section === 'lab' && <LabTabs route={route} running={running} />}
+      <div className="border-t border-line/60 px-4 py-2 sm:hidden">
+        <AppTabs route={route} running={running.size > 0} />
+      </div>
+
+      {section === 'lab' && route !== 'ai' && <LabTabs route={route} running={running} />}
     </header>
   );
 }
@@ -136,9 +178,9 @@ function LabTabs({ route, running }: { route: RouteId; running: Set<RouteId> }) 
 }
 
 /** Mobile-only bottom tab bar (top-level sections). */
-export function BottomNav({ route, state }: { route: RouteId; state: ArenaState }) {
+export function BottomNav({ route, state }: { route: AppRoute; state: ArenaState }) {
   const running = runningRoutes(state);
-  const section = sectionOf(route);
+  const section = sectionFor(route);
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
