@@ -43,6 +43,7 @@ function makeEnv(rateLimitAllowed = true): Env {
         return { success: rateLimitAllowed };
       },
     },
+    GEMINI_API_KEY: '',
   };
 }
 
@@ -52,6 +53,17 @@ test('WAF-01: blocks disallowed HTTP methods', () => {
     assert.equal(decision.blocked, true);
     assert.equal(decision.ruleId, 'WAF-01-METHOD');
     assert.equal(decision.status, 405);
+  }
+});
+
+test('WAF-01: allows POST only on the AI advisor endpoints', () => {
+  for (const path of ['/api/ai/recommend', '/api/ai/diagnose']) {
+    assert.equal(evaluateWaf(makeRequest(path, { method: 'POST' })).blocked, false, `expected POST ${path} to pass`);
+  }
+  for (const path of ['/api/ai/quota', '/api/ai/recommend/x', '/api/health']) {
+    const decision = evaluateWaf(makeRequest(path, { method: 'POST' }));
+    assert.equal(decision.blocked, true, `expected POST ${path} to be blocked`);
+    assert.equal(decision.ruleId, 'WAF-01-METHOD');
   }
 });
 

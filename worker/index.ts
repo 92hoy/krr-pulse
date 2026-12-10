@@ -16,13 +16,21 @@ export interface AssetsBinding {
 export interface Env {
   ASSETS: AssetsBinding;
   RATE_LIMITER: RateLimitBinding;
+  /** Set with `npx wrangler secret put GEMINI_API_KEY` (never committed). */
+  GEMINI_API_KEY: string;
 }
+
+export interface WorkerContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+const NOOP_CONTEXT: WorkerContext = { waitUntil: () => {} };
 
 const RATE_LIMIT_MAX_REQUESTS = 120;
 const RATE_LIMIT_WINDOW_SECONDS = 60;
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: WorkerContext = NOOP_CONTEXT): Promise<Response> {
     const clientIp = getClientKey(request);
     const url = new URL(request.url);
 
@@ -72,7 +80,15 @@ export default {
       }
     }
 
-    // 3. Serve static SPA assets and attach security headers
+    // 3. AI Architecture Advisor API (/api/ai/*). Loaded lazily so static traffic
+    //    and the WAF unit tests never pull in the Gemini SDK.
+    if (url.pathname.startsWith('/api/ai/')) {
+      const { handleAiRequest } = await import('./ai.ts');
+      const aiResponse = await handleAiRequest(request, env, ctx, clientIp);
+      if (aiResponse) return withSecurityHeaders(aiResponse);
+    }
+
+    // 4. Serve static SPA assets and attach security headers
     const assetResponse = await env.ASSETS.fetch(request);
     return withSecurityHeaders(assetResponse);
   },

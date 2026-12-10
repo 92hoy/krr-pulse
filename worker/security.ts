@@ -20,6 +20,9 @@ export interface WafDecision {
 
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+/** The only endpoints that accept a request body (AI advisor, JSON POST). */
+export const POST_ALLOWED_PATHS: ReadonlySet<string> = new Set(['/api/ai/recommend', '/api/ai/diagnose']);
+
 /**
  * WAF-02: Common vulnerability scanner targets & sensitive dotfiles/backups.
  */
@@ -88,9 +91,11 @@ function safeDecode(value: string): string {
  * Evaluates all 5 WAF rules in order and returns the first match.
  */
 export function evaluateWaf(request: Request): WafDecision {
-  // WAF-01: Block disallowed HTTP methods (static portfolio only needs GET/HEAD/OPTIONS)
+  // WAF-01: Block disallowed HTTP methods (static portfolio only needs GET/HEAD/OPTIONS,
+  // plus POST on the two AI advisor endpoints)
   const method = request.method.toUpperCase();
-  if (!ALLOWED_METHODS.has(method)) {
+  const postAllowed = method === 'POST' && POST_ALLOWED_PATHS.has(new URL(request.url).pathname);
+  if (!ALLOWED_METHODS.has(method) && !postAllowed) {
     return {
       blocked: true,
       ruleId: 'WAF-01-METHOD',

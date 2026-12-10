@@ -6,9 +6,18 @@
   "scripts": {
     "build": "npm --prefix frontend ci && npm --prefix frontend run build",
     "dev": "npm --prefix frontend run dev",
-    "test:worker": "node --experimental-strip-types --test worker/security.test.ts"
+    "typecheck:worker": "tsc --noEmit -p tsconfig.json",
+    "test:worker": "node --experimental-strip-types --test worker/security.test.ts worker/ai.test.ts"
   },
   "engines": {
     "node": ">=22.12"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261208.1",
+    "typescript": "~5.9.0"
   }
 }

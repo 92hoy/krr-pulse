@@ -4,7 +4,8 @@
   "main": "../worker/index.ts",
   "compatibility_date": "2026-12-07",
   "build": {
-    "command": "npm ci && npm run build"
+    // The Worker (../worker) imports @google/genai and zod from the root package.
+    "command": "npm ci && npm --prefix .. ci && npm run build"
   },
   // Needed by `wrangler preview`, which Workers Builds runs for non-production branches.
   "previews": {},
