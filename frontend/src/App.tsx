@@ -4,6 +4,7 @@ import { BottomNav, SiteFooter, SiteHeader } from './components/layout/SiteHeade
 import { useBrokerArena } from './hooks/useBrokerArena';
 import { EasyGuideProvider } from './hooks/useEasyGuide';
 import { useHashRoute } from './lib/routes';
+import { AiAdvisorPage } from './pages/AiAdvisorPage';
 import { IsolationPage, RacePage, ReplayPage, SpikePage } from './pages/ExperimentPages';
 import type { BrokerId } from './types/brokerArena';
 import { OverviewPage } from './pages/OverviewPage';
@@ -48,6 +49,7 @@ export default function App() {
         {route === 'spike' && <SpikePage state={state} actions={actions} />}
         {route === 'code' && <CodePage />}
         {route === 'isolation' && <IsolationPage state={state} actions={actions} onOpenDlq={openDlq} />}
+        {route === 'ai' && <AiAdvisorPage snapshot={null} />}
       </main>
 
       <div className="relative pb-16 md:pb-0">
