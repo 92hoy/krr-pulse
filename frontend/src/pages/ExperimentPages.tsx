@@ -8,6 +8,7 @@ import { ReplayComparison } from '../components/compare/ReplayComparison';
 import { SpikeComparison } from '../components/compare/SpikeComparison';
 import { BrokerLogo } from '../components/icons';
 import { EasyCallout } from '../components/EasyCallout';
+import { DiagnoseHandoff } from '../components/ai/DiagnoseHandoff';
 import { Term } from '../components/Term';
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import { Code, PageIntro } from './ExperimentLayout';
@@ -36,7 +37,7 @@ function Takeaways({ rows, footnote }: { rows: { broker: BrokerId; text: ReactNo
   );
 }
 
-export function RacePage({ state, actions }: PageProps) {
+export function RacePage({ state, actions, onDiagnose }: PageProps & { onDiagnose?: () => void }) {
   return (
     <div className="flex flex-col gap-5">
       <PageIntro
@@ -65,6 +66,7 @@ export function RacePage({ state, actions }: PageProps) {
         }}
       />
       <RaceComparisonSection state={state} />
+      {onDiagnose && <DiagnoseHandoff onDiagnose={onDiagnose} />}
     </div>
   );
 }
@@ -90,7 +92,7 @@ export function ReplayPage({ state, actions }: PageProps) {
   );
 }
 
-export function SpikePage({ state, actions }: PageProps) {
+export function SpikePage({ state, actions, onDiagnose }: PageProps & { onDiagnose?: () => void }) {
   return (
     <div className="flex flex-col gap-5">
       <PageIntro
@@ -105,6 +107,7 @@ export function SpikePage({ state, actions }: PageProps) {
       />
       <EasyCallout route="spike" />
       <SpikeComparison spike={state.spike} onSpike={actions.spike} />
+      {onDiagnose && <DiagnoseHandoff onDiagnose={onDiagnose} />}
       <Takeaways
         rows={[
           { broker: 'REDIS_STREAMS', text: '메모리 처리로 지연이 가장 낮습니다. 대신 MAXLEN을 넘은 오래된 이벤트는 버려지므로 짧은 보존이면 충분한 이벤트에 맞습니다.' },

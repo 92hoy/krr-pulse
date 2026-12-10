@@ -3,7 +3,8 @@ import { DlqDetailDrawer } from './components/dlq/DlqDetailDrawer';
 import { BottomNav, SiteFooter, SiteHeader } from './components/layout/SiteHeader';
 import { useBrokerArena } from './hooks/useBrokerArena';
 import { EasyGuideProvider } from './hooks/useEasyGuide';
-import { useHashRoute } from './lib/routes';
+import { AI_HASH, useHashRoute } from './lib/routes';
+import { buildBenchmarkSnapshot, type BenchmarkSnapshot } from './lib/benchmarkSnapshot';
 import { AiAdvisorPage } from './pages/AiAdvisorPage';
 import { IsolationPage, RacePage, ReplayPage, SpikePage } from './pages/ExperimentPages';
 import type { BrokerId } from './types/brokerArena';
@@ -20,6 +21,13 @@ export default function App() {
     setDlqBroker(b);
     setDlqOpen(true);
   }, []);
+
+  // "현재 지표로 AI 병목 진단받기 →": freeze the numbers on screen, then switch to the AI tab.
+  const [aiSnapshot, setAiSnapshot] = useState<BenchmarkSnapshot | null>(null);
+  const handoffToAi = useCallback(() => {
+    setAiSnapshot(buildBenchmarkSnapshot(state));
+    window.location.hash = AI_HASH;
+  }, [state]);
 
   return (
     <EasyGuideProvider>
@@ -43,13 +51,13 @@ export default function App() {
           </div>
         )}
 
-        {route === 'overview' && <OverviewPage />}
-        {route === 'race' && <RacePage state={state} actions={actions} />}
+        {route === 'overview' && <OverviewPage onDiagnose={handoffToAi} />}
+        {route === 'race' && <RacePage state={state} actions={actions} onDiagnose={handoffToAi} />}
         {route === 'replay' && <ReplayPage state={state} actions={actions} />}
-        {route === 'spike' && <SpikePage state={state} actions={actions} />}
+        {route === 'spike' && <SpikePage state={state} actions={actions} onDiagnose={handoffToAi} />}
         {route === 'code' && <CodePage />}
         {route === 'isolation' && <IsolationPage state={state} actions={actions} onOpenDlq={openDlq} />}
-        {route === 'ai' && <AiAdvisorPage snapshot={null} />}
+        {route === 'ai' && <AiAdvisorPage snapshot={aiSnapshot} />}
       </main>
 
       <div className="relative pb-16 md:pb-0">
