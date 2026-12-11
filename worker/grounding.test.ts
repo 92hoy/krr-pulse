@@ -32,3 +32,8 @@ test('countCitations: counts distinct input numbers mentioned', () => {
   ]);
   assert.equal(n, 2);
 });
+
+test('extractClaims: a number wrapped in backticks is still checked', () => {
+  const claims = extractClaims('RabbitMQ P99 `513.2` ms, Redis `1,800` TPS, 설정 `batch.size=65536`');
+  assert.deepEqual(claims.map((c) => [c.value, c.unit]), [[513.2, 'ms'], [1800, 'TPS']]);
+});
