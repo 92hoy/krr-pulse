@@ -1,6 +1,7 @@
 import { ArrowRight, ChevronDown, ChevronUp, Compass, FlaskConical, Gauge, Layers, Sparkles } from 'lucide-react';
 import { useEffect, useState, type ComponentType } from 'react';
 import { InfoTip } from '../components/Term';
+import { openSiteGuide } from '../components/layout/SiteGuide';
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import type { BrokerId } from '../types/brokerArena';
 import type { RouteId } from '../lib/routes';
@@ -230,6 +231,13 @@ function IntroHero() {
           >
             장애 복구 시연 보기 →
           </a>
+          <button
+            type="button"
+            onClick={openSiteGuide}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-400 underline-offset-4 hover:text-white hover:underline"
+          >
+            처음이라면 1분 둘러보기
+          </button>
         </div>
       </div>
     </section>

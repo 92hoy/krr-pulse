@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { DlqDetailDrawer } from './components/dlq/DlqDetailDrawer';
 import { BottomNav, SiteFooter, SiteHeader } from './components/layout/SiteHeader';
+import { SiteGuide } from './components/layout/SiteGuide';
 import { useBrokerArena } from './hooks/useBrokerArena';
 import { EasyGuideProvider } from './hooks/useEasyGuide';
 import { AI_HASH, useHashRoute } from './lib/routes';
@@ -10,6 +11,7 @@ import { IsolationPage, RacePage, ReplayPage, SpikePage } from './pages/Experime
 import type { BrokerId } from './types/brokerArena';
 import { OverviewPage } from './pages/OverviewPage';
 import { CodePage } from './pages/CodePage';
+import { LabPager } from './pages/ExperimentLayout';
 
 export default function App() {
   const { state, actions } = useBrokerArena();
@@ -58,12 +60,15 @@ export default function App() {
         {route === 'code' && <CodePage />}
         {route === 'isolation' && <IsolationPage state={state} actions={actions} onOpenDlq={openDlq} />}
         {route === 'ai' && <AiAdvisorPage snapshot={aiSnapshot} />}
+        {route !== 'ai' && <LabPager route={route} />}
       </main>
 
       <div className="relative pb-16 md:pb-0">
         <SiteFooter state={state} />
       </div>
       <BottomNav route={route} state={state} />
+
+      <SiteGuide />
 
       <DlqDetailDrawer
         open={dlqOpen}
