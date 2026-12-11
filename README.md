@@ -2,7 +2,7 @@
 
 # 📡 KRR Pulse
 
-**Kafka · Redis Streams · RabbitMQ 실시간 비교 레이스 & 장애·복구 플레이그라운드**
+**Kafka · Redis Streams · RabbitMQ 실시간 비교 대시보드 + 근거 검증형 LLM 아키텍처 어드바이저**
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-krr--pulse.hoy9209.workers.dev-10B981?style=for-the-badge&logo=cloudflareworkers&logoColor=white)](https://krr-pulse.hoy9209.workers.dev/)
 
@@ -15,20 +15,30 @@
 ![Redis](https://img.shields.io/badge/Redis_Streams-DC382D?logo=redis&logoColor=white)
 ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-FF6600?logo=rabbitmq&logoColor=white)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-F38020?logo=cloudflareworkers&logoColor=white)
+![Gemini](https://img.shields.io/badge/Gemini_API-8E75B2?logo=googlegemini&logoColor=white)
+![Zod](https://img.shields.io/badge/Zod-3E67B1?logo=zod&logoColor=white)
 
 <img src="docs/race.gif" alt="KRR Pulse race demo" width="820" />
 
 </div>
 
-> **"동시 주문 2,000건이 몰리면, 세 메시지 브로커는 각각 어떻게 동작할까?"**
+> **"동시 주문 2,000건이 몰리면, 세 메시지 브로커는 각각 어떻게 동작할까? 그리고 내 서비스엔 무엇이 맞을까?"**
 >
 > 같은 부하에서 처리량(TPS) · 대기열(Lag / Pending / Queue) · 완주 시간을 한 화면에서 비교하고,
 > 속도만으로는 보이지 않는 각 브로커의 설계상 강점(로그 재처리 · 초저지연 · DLQ 격리/복구)을 직접 실행해 보는 관제 대시보드입니다.
+> 여기에 **실측 벤치마크를 근거로만 답하도록 서버에서 검증하는 LLM 어드바이저**를 붙여, 워크로드 조건에 맞는 브로커 추천과 병목 진단을 받을 수 있습니다.
+
+| 🔗 바로가기 | |
+| --- | --- |
+| Live Demo | **https://krr-pulse.hoy9209.workers.dev** (백엔드 없이도 브라우저 내장 DEMO 엔진으로 모든 실험 동작) |
+| AI 어드바이저 | https://krr-pulse.hoy9209.workers.dev/#/ai |
+| 실측 결과 | [load-test/RESULTS.md](load-test/RESULTS.md) |
 
 ## 🎯 목적
 
 - **같은 조건, 다른 설계** — 동일한 주문 2,000건을 세 브로커에 동시에 흘려 보내 처리 특성 차이를 눈으로 비교합니다.
 - **"왜 이 브로커를 쓰는가"에 답하기** — 재처리 · 트래픽 스파이크 · 장애 격리를 세 브로커에 똑같이 걸어, 각자 어떻게 대응하는지(또는 못 하는지)를 나란히 보여 줍니다.
+- **LLM을 "믿을 수 있게" 쓰기** — 모델이 그럴듯한 숫자를 지어내지 못하도록 근거 인용을 스키마로 강제하고, 서버가 수치를 데이터와 대조하며, 평가셋으로 품질을 측정합니다.
 - **언제 열어도 동작하는 포트폴리오** — 백엔드가 꺼져 있어도 브라우저 내장 DEMO 엔진이 모든 인터랙션을 동일하게 재현합니다.
 
 ## ✨ 주요 기능
@@ -41,9 +51,12 @@
 | ⏪ | **재처리 비교** | 소비가 끝난 2,000건을 다시 요청 — Kafka는 `seek`로 전부, Redis는 보존 윈도우(MAXLEN 1,500)만큼, RabbitMQ는 ACK 후 삭제되어 0건 |
 | ⚡ | **트래픽 스파이크 비교** | 10,000건 버스트의 평균 / p99 지연과, 버스트 뒤 남는 데이터(Kafka 전체 로그 · Redis MAXLEN 5,000 · RabbitMQ 0건) |
 | 🛡️ | **장애 격리 & 복구 비교** | 불량 주문 50건을 RabbitMQ DLX · Kafka 재시도 토픽/DLT · Redis PEL/XCLAIM으로 격리하고, 슬라이드 패널에서 페이로드를 검사한 뒤 일괄 복구 |
-| 📱 | **실험별 페이지 · 반응형** | `개요 · 실험 · 코드` 3단 내비, 실험 안에 레이스/재처리/스파이크/격리 하위 탭. 데스크톱 상단 내비 · 모바일 하단 탭바, 실행 중인 실험 표시 |
+| 📱 | **실험별 페이지 · 반응형** | `실시간 벤치마크 · AI 어드바이저` 상단 탭과 `개요 · 실험 · 코드` 내비, 실험 하위 탭. 데스크톱 상단 내비 · 모바일 하단 탭바, 실행 중인 실험 표시, 접을 수 있는 소개 영역 |
 | 🧑‍💻 | **브로커별 시연 코드** | 실험에 쓰인 핵심 API를 백엔드 코드에서 추려 드롭다운으로 펼쳐 보고, 항목마다 "이럴 땐 이렇게" 실무 상황 예시 2~3개 |
-| 💬 | **용어 툴팁** | TPS · p95/p99 · Lag/PEL · offset · MAXLEN · DLQ/DLX/DLT · ISOLATED 같은 용어를 누르면(데스크톱은 호버) 쉬운 설명 표시 |
+| 🤖 | **AI 브로커 추천** | TPS · 순서 · 유실 허용치 · 운영 여력 → 1개 브로커 + 실측 근거 카드 + 권장 설정. 근거 수치는 서버가 실측 표에서 채움 |
+| 🩺 | **AI 병목 진단 (스트리밍)** | 레이스 · 스파이크 결과를 그대로 넘겨 SSE로 진단 리포트를 받고, 끝나면 수치 근거 검증 결과 표시 |
+| 📈 | **LLM 관측성 · 평가** | 응답마다 지연 · 첫 토큰 · 토큰 수 · 캐시 · 모델 표시, Workers Logs 기록, 10문항 평가셋으로 품질 측정 |
+| 💬 | **용어 툴팁** | TPS · p95/p99 · Lag/PEL · offset · MAXLEN · DLQ/DLX/DLT 같은 용어와 긴 설명은 ⓘ 툴팁으로(호버 · 키보드 포커스 · 탭 모두 지원) 화면은 간결하게 |
 
 <details>
 <summary>📸 스크린샷</summary>
@@ -51,6 +64,10 @@
 | 개요 | 모바일 |
 | :-: | :-: |
 | <img src="docs/overview.png" width="560" /> | <img src="docs/mobile.png" width="200" /> |
+
+**AI 아키텍처 어드바이저** (실측 근거 카드 · 근거 검증 배지 · 요청 상세, 화면 예시)
+
+![AI advisor](docs/ai-advisor.png)
 
 **레이스** · **재처리** · **스파이크** · **장애 격리**
 
@@ -69,6 +86,13 @@
 UI 컴포넌트 ─┤                                                                          │
             └── ArenaTransport ─┬─ LIVE : REST 명령 + SSE(/api/events) ── Spring Boot ── Kafka / Redis / RabbitMQ
                                 └─ DEMO : demoSimulationEngine (브라우저 내장, 동일 이벤트 스키마)
+
+AI 탭 ── POST /api/ai/* ── Cloudflare Worker ─ WAF · Rate Limit · IP당 일일 한도 · 캐시
+                                  │
+                                  ├─ 프롬프트 + 실측 벤치마크 표(id 포함) ──▶ Gemini (주 모델 → 실패/근거 미달 시 보조 모델)
+                                  ├─ JSON 스키마 + Zod 검증 · 인용 id → 실측 수치 치환
+                                  ├─ 근거 검증 (숫자+단위 ↔ 실측 표 · 입력값)
+                                  └─ telemetry (지연 · TTFT · 토큰 · 캐시 · 모델) → 응답 · Server-Timing · Workers Logs
 ```
 
 - **LIVE / DEMO 듀얼 엔진** — 시작 시 `/api/health`를 확인해 백엔드가 있으면 LIVE, 없으면 DEMO로 자동 전환합니다. LIVE 스트림이 끊기면 지수 백오프로 재연결하고, 계속 실패하면 DEMO로 넘어갑니다.
@@ -162,10 +186,11 @@ cd backend && ./gradlew bootRun
 백엔드를 띄운 뒤 프론트엔드에 `VITE_API_BASE_URL=http://localhost:8080`을 설정하거나, 공개 사이트 주소창에 `?api=http://localhost:8080`을 붙이면 LIVE 모드로 전환됩니다. `?mode=demo`는 항상 DEMO로 고정합니다.
 자세한 API 명세와 테스트 방법은 [backend/README.md](backend/README.md) · [load-test/README.md](load-test/README.md)를 참고하세요.
 
-### 3. Worker 보안 규칙 · AI API 테스트
+### 3. Worker 보안 규칙 · AI API 테스트 · AI 평가
 
 ```bash
-npm ci && npm run typecheck:worker && npm run test:worker
+npm ci && npm run typecheck:worker && npm run test:worker   # Gemini는 mock, 근거 검증 · 캐시 · 한도 테스트 포함
+npm run eval:ai -- --target https://krr-pulse.hoy9209.workers.dev
 ```
 
 ## 🗂️ 프로젝트 구조
@@ -194,6 +219,15 @@ krr-pulse/
 - [x] **Step 2** — Docker 브로커 스택(Kafka KRaft · Redis · RabbitMQ) + Spring Boot 4 프로듀서/컨슈머 · SSE 중계
 - [x] **Step 3** — k6 실측 벤치마크 및 결과 기재
 - [x] **Step 4** — Cloudflare Workers 엣지 WAF 5개 규칙 · IP Rate Limiting 1개 규칙 · 보안 헤더 적용
+- [x] **Step 5** — Gemini AI 아키텍처 어드바이저 (구조화 출력 · 모델 폴백 · IP당 일일 한도 · 캐시 · SSE 스트리밍)
+- [x] **Step 6** — LLM 품질: 실측 근거 인용 강제 · 수치 근거 검증/재생성 · 관측성 · 10문항 평가셋
 
-<sub>공개 사이트는 Cloudflare Workers(무료)에서 DEMO 모드로 동작하고, 실제 브로커 스택은 비용 없이 로컬 Docker에서만 실행합니다.</sub>
+## 💡 만들면서 고민한 것
+
+- **LLM이 숫자를 지어내는 문제** — 프롬프트로 "지어내지 마"라고만 하면 막을 수 없었습니다. 그래서 모델은 근거 *id*만 고르고 숫자는 서버가 채우게 했고, 자유 문장 속 수치는 정규식으로 뽑아 데이터와 대조합니다. 설정값(`linger.ms=5`)은 측정치가 아니므로 코드 표기로 쓰게 해서 검증 대상에서 뺐습니다.
+- **스트리밍 vs 검증** — 추천은 검증을 통과한 뒤에만 보여 주려고 스트리밍하지 않고, 긴 진단 리포트만 SSE로 흘린 뒤 마지막에 검증 결과를 붙였습니다. 캐시 응답도 같은 SSE 프로토콜로 재생해 클라이언트 코드를 하나로 유지했습니다.
+- **무료 인프라에서의 비용 통제** — KV 없이 `caches.default` + 인-isolate 메모리로 캐시와 IP당 일일 한도를 구현하고, 캐시 응답은 한도를 차감하지 않게 했습니다.
+- **벤치마크 해석** — HTTP 50 VU 조건에서는 인입이 병목이라 처리량은 비슷하고 차이는 지연에서 드러났습니다. 화면과 AI 모두 이 실측값만 근거로 쓰도록 표를 한 곳([`shared/benchmarkFacts.ts`](shared/benchmarkFacts.ts))에 모았습니다.
+
+<sub>공개 사이트는 Cloudflare Workers(무료)에서 DEMO 모드로 동작하고, 실제 브로커 스택은 비용 없이 로컬 Docker에서만 실행합니다. AI 기능은 Gemini API 키를 Worker 시크릿으로만 보관합니다.</sub>
 

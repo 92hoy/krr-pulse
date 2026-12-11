@@ -135,6 +135,7 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RecommendResult | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
 
   const run = async () => {
     setLoading(true);
@@ -143,6 +144,10 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
       const { result: r, meta } = await requestRecommendation(input);
       setResult(r);
       onMeta(meta);
+      // Stacked layout (mobile/tablet): the answer renders below the form, so bring it into view.
+      if (window.matchMedia('(max-width: 1023px)').matches) {
+        requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      }
     } catch (e) {
       if (e instanceof AiRequestError && e.remaining !== null) onMeta({ ...EMPTY_META, remaining: e.remaining });
       setError(e instanceof Error ? e.message : '알 수 없는 오류가 발생했습니다.');
@@ -250,7 +255,7 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
           </button>
         </div>
 
-        <div className="lg:col-span-3" aria-live="polite">
+        <div ref={resultRef} className="scroll-mt-28 lg:col-span-3" aria-live="polite">
           {error && <ErrorNote>{error}</ErrorNote>}
           {!error && !rec && !loading && (
             <div className="flex h-full min-h-48 flex-col items-center justify-center rounded-xl border border-dashed border-line bg-canvas/40 p-6 text-center text-sm text-slate-500">
@@ -285,7 +290,7 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
                     <div className={`text-xl font-bold ${BROKER_TONE[recId].text}`}>{rec.recommendedBroker}</div>
                   </div>
                 </div>
-                <div className="min-w-32 text-right">
+                <div className="w-full sm:w-auto sm:min-w-32 sm:text-right">
                   <div className="text-[11px] text-slate-500">신뢰도</div>
                   <div className="num text-lg font-bold text-white">{Math.round(rec.confidenceScore)}%</div>
                   <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-elevated">

@@ -88,6 +88,7 @@ interface CaseResult {
   cache: string | null;
   model: string | null;
   error?: string;
+  detail?: unknown;
 }
 
 interface RecommendBody {
@@ -124,7 +125,7 @@ function gradeRecommend(c: RecommendCase, body: RecommendBody): Checks {
 
 interface DiagnoseOutcome {
   text: string;
-  grounding: { status: string; citedFacts: number; totalInputs: number } | null;
+  grounding: { status: string; citedFacts: number; totalInputs: number; ungrounded?: { text: string }[] } | null;
   telemetry: { tokens: { total: number } | null; cache: string; model: string | null } | null;
   error: string | null;
 }
@@ -180,6 +181,7 @@ async function runCase(f: Fetcher, c: EvalCase): Promise<CaseResult> {
         tokens: body.telemetry?.tokens?.total ?? null,
         cache: body.telemetry?.cache ?? null,
         model: body.model,
+        detail: { grounding: body.grounding, recommendation: body.recommendation },
       };
     }
     const res = await f('/api/ai/diagnose', c.input);
@@ -196,6 +198,7 @@ async function runCase(f: Fetcher, c: EvalCase): Promise<CaseResult> {
       cache: o.telemetry?.cache ?? null,
       model: o.telemetry?.model ?? null,
       error: o.error ?? undefined,
+      detail: { grounding: o.grounding, text: o.text.slice(0, 2500) },
     };
   } catch (error) {
     return { ...base, checks: { completed: false }, pass: false, answer: '', latencyMs: Date.now() - t0, tokens: null, cache: null, model: null, error: String(error) };
@@ -242,6 +245,8 @@ for (const c of CASES.filter((x) => !only || only.includes(x.id))) {
   const r = await runCase(f, c);
   results.push(r);
   console.log(`${r.pass ? 'PASS' : 'FAIL'} ${r.id} ${r.title} ${JSON.stringify(r.checks)} ${r.error ?? ''}`);
+  // Failures print the whole answer and grounding detail so they can be read from CI logs alone.
+  if (!r.pass && r.detail) console.log(`  ↳ detail ${r.id}: ${JSON.stringify(r.detail)}`);
 }
 
 const label = target ?? 'local';
