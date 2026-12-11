@@ -4,6 +4,9 @@ import { BrokerLogo } from '../components/icons';
 import { MarkdownLite } from '../components/ai/MarkdownLite';
 import { EvidenceList, GroundingBadge, TelemetryStrip } from '../components/ai/AiInsights';
 import { InfoTip } from '../components/Term';
+import { AiPipeline } from '../components/ai/AiPipeline';
+import { SectionNav } from '../components/SectionNav';
+import { AI_EVAL } from '../content/aiEval';
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import {
   AI_DAILY_LIMIT,
@@ -166,7 +169,7 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
   const recId = rec ? NAME_TO_ID[rec.recommendedBroker] : null;
 
   return (
-    <section className="card p-5 sm:p-6" aria-labelledby="ai-rec-title">
+    <section id="ai-rec" className="card scroll-mt-32 p-5 sm:p-6" aria-labelledby="ai-rec-title">
       <div className="flex items-start gap-2.5">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-elevated text-indigo-300">
           <Sparkles className="h-4 w-4" aria-hidden />
@@ -500,7 +503,7 @@ function DiagnoseSection({ snapshot, onMeta }: { snapshot: BenchmarkSnapshot | n
   const streaming = status === 'streaming';
 
   return (
-    <section ref={sectionRef} className="card scroll-mt-24 p-5 sm:p-6" aria-labelledby="ai-diag-title">
+    <section id="ai-diag" ref={sectionRef} className="card scroll-mt-32 p-5 sm:p-6" aria-labelledby="ai-diag-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-elevated text-emerald-300">
@@ -674,8 +677,40 @@ export function AiAdvisorPage({ snapshot }: { snapshot: BenchmarkSnapshot | null
         </div>
       </div>
 
+      <SectionNav
+        label="AI 어드바이저 섹션"
+        links={[
+          { id: 'ai-rec', label: '브로커 추천', icon: <Sparkles className="h-3.5 w-3.5 text-indigo-300" aria-hidden /> },
+          { id: 'ai-diag', label: '병목 진단', icon: <Activity className="h-3.5 w-3.5 text-emerald-300" aria-hidden /> },
+          {
+            id: 'ai-how',
+            label: '작동 원리 · 평가',
+            icon: <Gauge className="h-3.5 w-3.5 text-amber-300" aria-hidden />,
+            badge: `${AI_EVAL.latest.passed}/${AI_EVAL.latest.total}`,
+          },
+        ]}
+      />
+
       <RecommenderSection onMeta={onMeta} />
       <DiagnoseSection snapshot={snapshot} onMeta={onMeta} />
+
+      <section id="ai-how" className="card scroll-mt-32 p-5 sm:p-6" aria-labelledby="ai-how-title">
+        <div className="flex items-start gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-elevated text-amber-300">
+            <Gauge className="h-4 w-4" aria-hidden />
+          </span>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Section C</div>
+            <h2 id="ai-how-title" className="text-lg font-semibold text-white">
+              작동 원리 · 환각 방지 · 평가
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">요청 한 번이 거치는 6단계와, 배포본에 10문항을 돌린 최신 결과입니다. 단계마다 ⓘ에 자세한 설명이 있습니다.</p>
+          </div>
+        </div>
+        <div className="mt-4">
+          <AiPipeline />
+        </div>
+      </section>
 
       <p className="px-1 text-xs leading-relaxed text-slate-500">
         ℹ️ AI 응답은 참고용입니다. 추천 결과는 입력값의 SHA-256 해시로 24시간 캐시되며, 캐시 응답은 분석 횟수를 차감하지 않습니다.
