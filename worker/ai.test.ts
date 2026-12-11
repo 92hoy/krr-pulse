@@ -258,3 +258,11 @@ test(`daily limit: the ${AI_DAILY_LIMIT + 1}th LLM call from one IP gets 429`, a
   assert.equal(blocked.headers.get('X-RateLimit-Remaining'), '0');
   globalThis.fetch = realFetch;
 });
+
+test('preAnalysis: names the latency and throughput outliers deterministically', async () => {
+  const { preAnalysis } = await import('./ai.ts');
+  const m = (t: number, p: number) => ({ throughputTps: t, p99LatencyMs: p, payloadBytes: 256 });
+  assert.match(preAnalysis({ kafka: m(1788, 40.9), redisStreams: m(1800, 29.4), rabbitmq: m(1744, 513.2) }).join('\n'), /P99 지연 이상치: RabbitMQ 513.2ms/);
+  assert.match(preAnalysis({ kafka: m(1780, 42), redisStreams: m(210, 35), rabbitmq: m(1740, 60) }).join('\n'), /처리량 이상치: Redis Streams 210 TPS/);
+  assert.match(preAnalysis({ kafka: m(0, 0), redisStreams: m(0, 0), rabbitmq: m(0, 0) }).join('\n'), /측정이 실패/);
+});

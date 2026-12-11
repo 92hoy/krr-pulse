@@ -44,7 +44,7 @@ const DIAGNOSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_ORIGIN = 'https://krr-pulse-ai.internal';
 /** Part of every cache key: bump when prompts or checks change so old answers aren't served. */
-const PROMPT_VERSION = 'p3';
+const PROMPT_VERSION = 'p4';
 
 export interface AiEnv {
   GEMINI_API_KEY: string;
@@ -352,7 +352,8 @@ function isTransient(error: unknown): boolean {
  * transient (429 / 5xx / timeout). The budget covers the call (or opening a stream), not streaming.
  */
 const ATTEMPT_PLAN = [
-  { model: PRIMARY_MODEL, timeoutMs: 20_000, backoffMs: 0, onlyAfterTransient: false },
+  // Measured: the primary model often needs 20-50s under load; cutting it at 20s handed most answers to the weaker fallback.
+  { model: PRIMARY_MODEL, timeoutMs: 50_000, backoffMs: 0, onlyAfterTransient: false },
   { model: FALLBACK_MODEL, timeoutMs: 25_000, backoffMs: 0, onlyAfterTransient: false },
   { model: FALLBACK_MODEL, timeoutMs: 25_000, backoffMs: 1_500, onlyAfterTransient: true },
 ] as const;
@@ -439,6 +440,12 @@ function recommendPrompt(input: RecommendRequest): string {
     '',
     '참고할 수 있는 실측 벤치마크 사실 표 (id | 브로커 | 항목 = 값 (출처)):',
     factsForPrompt(),
+    '',
+    '판단 기준(우선순위 순):',
+    '1. 유실 불가 + 엄격한 순서 + 수만 TPS 이상 → 복제 로그와 파티션 순서를 가진 Kafka가 기본값이다.',
+    '2. 운영 여력이 최소이고 수천 TPS 이하 → 운영 단순성이 성능보다 우선이다. 작업 큐 · 개별 ACK · DLQ가 필요하면 RabbitMQ, 이미 Redis를 쓰거나 유실을 허용하면 Redis Streams.',
+    '3. 유실을 허용하고 최신 값 · 저지연이 중요 → 인메모리 Redis Streams.',
+    '4. 요구 TPS가 실측 최대치를 넘으면, 실측 데이터로는 그 규모를 보장할 수 없다는 점을 tradeOffs에 "실측 범위를 넘는다"고 명시한다.',
     '',
     GROUNDING_RULES,
     '- evidence에는 판단을 뒷받침하는 사실 id를 2~4개 인용하고, claim에는 그 수치가 이 워크로드에 주는 의미를 한 문장으로 쓴다.',
@@ -629,6 +636,35 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
   return json(200, { ...payload, cached: false, telemetry }, { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) });
 }
 
+const DIAG_NAMES = [
+  ['Apache Kafka', 'kafka'],
+  ['Redis Streams', 'redisStreams'],
+  ['RabbitMQ', 'rabbitmq'],
+] as const;
+
+/**
+ * Deterministic pre-analysis handed to the model: which broker is the outlier and by how much.
+ * The arithmetic is done here, not by the LLM, and the derived numbers are grounded by construction.
+ */
+export function preAnalysis(input: DiagnoseRequest): string[] {
+  const rows = DIAG_NAMES.map(([name, key]) => ({ name, ...input[key] }));
+  if (rows.every((r) => r.throughputTps === 0 && r.p99LatencyMs === 0)) {
+    return ['- 모든 처리량과 지연이 0이다. 측정이 실패했거나 수집되지 않은 값으로 보인다.'];
+  }
+  const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[1];
+  const p99Med = median(rows.map((r) => r.p99LatencyMs));
+  const tpsMed = median(rows.map((r) => r.throughputTps));
+  const worstLat = rows.reduce((a, b) => (b.p99LatencyMs > a.p99LatencyMs ? b : a));
+  const worstTps = rows.reduce((a, b) => (b.throughputTps < a.throughputTps ? b : a));
+  const out: string[] = [];
+  const latRatio = p99Med > 0 ? worstLat.p99LatencyMs / p99Med : 0;
+  const tpsRatio = tpsMed > 0 ? worstTps.throughputTps / tpsMed : 1;
+  if (latRatio >= 2) out.push(`- P99 지연 이상치: ${worstLat.name} ${worstLat.p99LatencyMs}ms (중앙값 ${p99Med}ms의 약 ${latRatio.toFixed(1)}배)`);
+  if (tpsRatio <= 0.5) out.push(`- 처리량 이상치: ${worstTps.name} ${worstTps.throughputTps.toLocaleString('en-US')} TPS (중앙값 ${tpsMed.toLocaleString('en-US')} TPS의 약 ${Math.round(tpsRatio * 100)}%)`);
+  if (out.length === 0) out.push('- 뚜렷한 이상치 없음 (모든 지표가 중앙값의 2배 / 절반 이내)');
+  return out;
+}
+
 function diagnosePrompt(input: DiagnoseRequest): string {
   const row = (name: string, m: DiagnoseRequest['kafka']) =>
     `| ${name} | ${m.throughputTps.toLocaleString('en-US')} | ${m.p99LatencyMs} | ${m.payloadBytes.toLocaleString('en-US')} |`;
@@ -642,8 +678,11 @@ function diagnosePrompt(input: DiagnoseRequest): string {
     row('Redis Streams', input.redisStreams),
     row('RabbitMQ', input.rabbitmq),
     '',
+    '서버 사전 분석(계산 결과, 그대로 신뢰해도 됨):',
+    ...preAnalysis(input),
+    '',
     '이 수치를 근거로 한국어 Markdown 진단 리포트를 작성해 줘. 구성:',
-    '1. **한 줄 요약** (가장 두드러진 브로커와 그 수치를 인용)',
+    '1. **한 줄 요약** (사전 분석의 이상치 브로커, 즉 가장 먼저 손봐야 할 병목을 첫 문장에서 그 수치와 함께 지목. 잘하는 브로커가 아니라 문제인 브로커를 먼저 쓴다)',
     '2. **브로커별 병목 진단** (브로커마다 첫 줄에 표의 처리량과 P99를 "1,788 TPS · 40.9ms"처럼 백틱 없이 그대로 인용하고, 가장 유력한 병목 원인: 배치/fetch, ACK·prefetch, 메모리·MAXLEN, 디스크 fsync, 직렬화, 네트워크 등)',
     '3. **즉시 해볼 튜닝** (설정 키와 값 위주, 브로커별 2~3개)',
     '4. **추가로 측정하면 좋은 지표**',
