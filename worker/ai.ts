@@ -44,7 +44,7 @@ const DIAGNOSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_ORIGIN = 'https://krr-pulse-ai.internal';
 /** Part of every cache key: bump when prompts or checks change so old answers aren't served. */
-const PROMPT_VERSION = 'p4';
+const PROMPT_VERSION = 'p5';
 
 export interface AiEnv {
   GEMINI_API_KEY: string;
@@ -442,9 +442,10 @@ function recommendPrompt(input: RecommendRequest): string {
     factsForPrompt(),
     '',
     '판단 기준(우선순위 순):',
+    '0. 규모가 먼저다: 수십만 TPS 이상이면 유실 허용 여부와 관계없이 파티션으로 수평 확장하고 디스크에 보존하는 Kafka. 인메모리 단일 스레드인 Redis Streams는 이 규모에서 메모리와 샤딩 부담이 크다.',
     '1. 유실 불가 + 엄격한 순서 + 수만 TPS 이상 → 복제 로그와 파티션 순서를 가진 Kafka가 기본값이다.',
     '2. 운영 여력이 최소이고 수천 TPS 이하 → 운영 단순성이 성능보다 우선이다. 작업 큐 · 개별 ACK · DLQ가 필요하면 RabbitMQ, 이미 Redis를 쓰거나 유실을 허용하면 Redis Streams.',
-    '3. 유실을 허용하고 최신 값 · 저지연이 중요 → 인메모리 Redis Streams.',
+    '3. 수만 TPS 이하에서 유실을 허용하고 최신 값 · 저지연이 중요 → 인메모리 Redis Streams.',
     '4. 요구 TPS가 실측 최대치를 넘으면, 실측 데이터로는 그 규모를 보장할 수 없다는 점을 tradeOffs에 "실측 범위를 넘는다"고 명시한다.',
     '',
     GROUNDING_RULES,
