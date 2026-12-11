@@ -3,6 +3,8 @@
  * Same origin as the SPA, so no CORS or API keys are involved here.
  */
 
+import type { BenchmarkFact } from '../../../shared/benchmarkFacts.ts';
+
 export const AI_DAILY_LIMIT = 15;
 
 export type LossTolerance = 'none' | 'low' | 'tolerable';
@@ -22,13 +24,41 @@ export interface Recommendation {
   summary: string;
   reasons: string[];
   tradeOffs: string[];
+  /** Benchmark facts the model cited; the numbers come from the server's table. */
+  evidence: { factId: string; claim: string; fact: BenchmarkFact }[];
   suggestedConfig: { key: string; value: string; note?: string }[];
+}
+
+/** Server-side check that every number + unit in the answer exists in the data the model saw. */
+export interface Grounding {
+  status: 'verified' | 'flagged';
+  checkedClaims: number;
+  citedFacts: number;
+  /** Diagnose only: distinct input values that could be cited. */
+  totalInputs?: number;
+  ungrounded: { text: string; field: string }[];
+}
+
+/** Per-request observability returned by the Worker. */
+export interface Telemetry {
+  requestId: string;
+  endpoint: 'recommend' | 'diagnose';
+  model: string | null;
+  cache: 'HIT' | 'MISS';
+  latencyMs: number;
+  llmMs: number | null;
+  ttftMs: number | null;
+  tokens: { input: number; output: number; thinking: number; total: number } | null;
+  attempts: { model: string; outcome: 'ok' | 'error' | 'ungrounded'; ms: number; status?: number }[];
+  fallbackUsed: boolean;
 }
 
 export interface RecommendResult {
   recommendation: Recommendation;
   model: string;
   cached: boolean;
+  grounding?: Grounding;
+  telemetry?: Telemetry;
 }
 
 export interface BrokerMetric {
@@ -125,6 +155,8 @@ export async function requestRecommendation(
 export interface DiagnoseHandlers {
   onMeta(meta: AiMeta): void;
   onDelta(text: string): void;
+  onGrounding?(g: Grounding): void;
+  onDone?(t: Telemetry | null): void;
 }
 
 /** POSTs the metrics and reads the `text/event-stream` body chunk by chunk. */
@@ -173,6 +205,8 @@ export async function streamDiagnosis(input: DiagnoseInput, handlers: DiagnoseHa
         continue;
       }
       if (event === 'delta' && typeof data.text === 'string') handlers.onDelta(data.text);
+      else if (event === 'grounding') handlers.onGrounding?.(data as unknown as Grounding);
+      else if (event === 'done') handlers.onDone?.((data.telemetry ?? null) as Telemetry | null);
       else if (event === 'meta') {
         handlers.onMeta({
           cached: Boolean(data.cached),

@@ -90,12 +90,36 @@ UI 컴포넌트 ─┤                                                          
 | 엔드포인트 | 내용 |
 |---|---|
 | `POST /api/ai/recommend` | TPS · 순서 보장 · 유실 허용치 · 운영 여력 → Kafka / Redis Streams / RabbitMQ 중 1개 추천. `responseJsonSchema`로 형식 강제, 서버에서 Zod 검증, 입력 SHA-256 해시로 `caches.default`에 24시간 캐시 |
-| `POST /api/ai/diagnose` | 브로커별 처리량 · P99 · Payload → 병목 진단 리포트를 SSE(`text/event-stream`)로 스트리밍 |
+| `POST /api/ai/diagnose` | 브로커별 처리량 · P99 · Payload → 병목 진단 리포트를 SSE(`text/event-stream`)로 스트리밍, 같은 수치는 24시간 캐시를 같은 SSE로 재생 |
 | `GET /api/ai/quota` | 남은 분석 횟수 |
+
+**환각 방지 (근거 강제 + 검증)**
+
+- **근거 인용 강제** — 추천 응답은 `evidence[]`에 실측 벤치마크 표([`shared/benchmarkFacts.ts`](shared/benchmarkFacts.ts), 출처 `load-test/RESULTS.md`)의 항목 id를 2개 이상 인용해야 합니다. id는 JSON 스키마 `enum` + Zod로 강제되고, **화면의 숫자는 서버가 표에서 채우므로 모델이 지어낼 수 없습니다.**
+- **수치 검증** — [`worker/grounding.ts`](worker/grounding.ts)가 답변 속 "숫자 + 단위"(TPS · ms · 초 · 건 · %)를 모두 뽑아 모델에 준 데이터(실측 표 · 사용자 입력 · 그 차이)와 대조합니다. 코드 표기(`` `acks=all` ``)는 제안값이라 제외합니다.
+- **거부 · 재생성** — 근거 없는 수치가 나오면 보조 모델로 한 번 재생성하고, 그래도 남으면 경고 배지와 함께 보여 주되 캐시에 넣지 않습니다. 진단 스트림은 끝난 뒤 `grounding` 이벤트로 검증 결과를 보냅니다.
+
+**관측성** — 요청마다 `telemetry`(Worker 총 지연 · LLM 대기 · 첫 토큰 TTFT · 입력/출력 토큰 · 캐시 HIT/MISS · 모델 · 폴백 시도)를 응답과 `Server-Timing` 헤더로 돌려주고, UI 결과 하단에 한 줄로 표시하며, Workers Logs에 `ai_call` JSON 한 줄로 남깁니다.
+
+**평가셋** — [`eval/cases.ts`](eval/cases.ts)의 10문항(추천 6 · 진단 4)을 속성 기반으로 채점합니다: 기대 브로커, 실측 근거 2개+, 근거 검증 통과, 브로커에 맞는 설정 키, 한국어, 측정 범위 한계 언급, 이상치 브로커 지목, 4단 구성, 입력 수치 인용, 비정상 수치 지적.
+
+```bash
+npm run eval:ai -- --target https://krr-pulse.hoy9209.workers.dev   # 배포된 Worker 대상 (키 불필요)
+GEMINI_API_KEY=... npm run eval:ai -- --local                       # 로컬 Worker + 실제 Gemini
+```
+
+GitHub Actions의 **AI advisor eval** 워크플로(수동 실행)로도 돌릴 수 있습니다.
+
+<!-- eval-result -->
+| 최근 평가 | 결과 |
+|---|---|
+| 배포 Worker 대상 10문항 | _측정 대기_ |
+<!-- /eval-result -->
 
 - 모델: `PRIMARY_MODEL` 실패(429 포함) 시 `FALLBACK_MODEL`로 자동 재시도 (`worker/ai.ts` 상단 상수)
 - IP당 하루 15회(LLM 호출 기준, 캐시 응답은 차감 없음), 모든 응답에 `X-RateLimit-Remaining`
 - 실시간 벤치마크 결과 하단의 **현재 지표로 AI 병목 진단받기 →** 버튼이 화면 수치를 AI 탭으로 넘깁니다.
+- 추천은 검증이 끝난 뒤에만 보여 주려고 스트리밍하지 않고, 긴 리포트인 진단만 스트리밍합니다.
 
 배포 전 1회: `npx wrangler secret put GEMINI_API_KEY`
 
@@ -158,7 +182,9 @@ krr-pulse/
 ├── backend/                            # Spring Boot 4 (Java 21) 프로듀서/컨슈머 · SSE 중계 → backend/README.md
 ├── docker/docker-compose.yml           # Kafka KRaft · Redis · RabbitMQ 로컬 스택
 ├── load-test/                          # k6 부하 테스트 스크립트 · 실측 결과 → load-test/RESULTS.md
-├── worker/                             # Cloudflare Workers 엣지 WAF(5) · Rate Limiting(1) · 테스트
+├── worker/                             # Cloudflare Workers 엣지 WAF(5) · Rate Limiting(1) · AI API · 근거 검증 · 테스트
+├── shared/benchmarkFacts.ts            # AI가 인용할 수 있는 실측 벤치마크 표 (Worker · 프론트 공용)
+├── eval/                               # AI 어드바이저 평가셋 10문항 · 채점 스크립트
 └── wrangler.jsonc                      # Cloudflare Workers 배포 · Assets · Rate Limiting 설정
 ```
 

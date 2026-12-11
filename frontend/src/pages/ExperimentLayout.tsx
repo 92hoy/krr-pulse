@@ -10,7 +10,7 @@ export function PageIntro({ eyebrow, eyebrowTone = 'text-slate-400', title, desc
     <div className="px-1">
       <div className={`text-xs font-semibold uppercase tracking-wider ${eyebrowTone}`}>{eyebrow}</div>
       <h1 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">{title}</h1>
-      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-400 sm:text-base">{description}</p>
+      <div className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-400 sm:text-base">{description}</div>
     </div>
   );
 }

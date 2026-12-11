@@ -1,0 +1,33 @@
+name: AI advisor eval
+
+# Manual run: grades the deployed AI advisor on the 10-question set in eval/cases.ts.
+# Uses the public Worker endpoint, so no API key is stored in GitHub (≈10 LLM calls of the 15/day per-IP quota).
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Deployed Worker URL
+        default: https://krr-pulse.hoy9209.workers.dev
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run eval:ai -- --target "$TARGET"
+        env:
+          TARGET: ${{ inputs.target }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-eval-results
+          path: eval/results/

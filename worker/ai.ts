@@ -1,9 +1,15 @@
 /**
  * AI Architecture Advisor endpoints (Gemini via @google/genai).
  *
- *   POST /api/ai/recommend  → workload → one broker (JSON, Zod-validated, cached 24h)
- *   POST /api/ai/diagnose   → benchmark numbers → bottleneck report (SSE stream)
+ *   POST /api/ai/recommend  → workload → one broker (JSON schema + Zod, cites benchmark facts, cached 24h)
+ *   POST /api/ai/diagnose   → benchmark numbers → bottleneck report (SSE stream, grounding-checked, cached 24h)
  *   GET  /api/ai/quota      → remaining daily analyses for this client IP
+ *
+ * Guardrails: the recommender must cite fact ids from shared/benchmarkFacts.ts
+ * (the server fills in the numbers), and every "number + unit" claim in free
+ * text is checked against the data the model was given (worker/grounding.ts).
+ * An answer with unverifiable numbers is regenerated once on the fallback model
+ * and, if still flagged, returned with the flags shown and never cached.
  *
  * Storage uses only the Workers standard `caches.default` (no paid KV binding).
  * Note: `caches.default` is per data center and is a no-op on `*.workers.dev`
@@ -11,6 +17,19 @@
  */
 import { ApiError, GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
+import { BENCHMARK_FACTS, FACT_BY_ID, factsForPrompt, type BenchmarkFact } from '../shared/benchmarkFacts.ts';
+import { buildAllowed, checkGrounding, countCitations, factNumbers, type AllowedNumber, type GroundingReport } from './grounding.ts';
+import {
+  addUsage,
+  groundingSummary,
+  logTelemetry,
+  newRequestId,
+  serverTiming,
+  usageFrom,
+  type Attempt,
+  type Telemetry,
+  type TokenUsage,
+} from './telemetry.ts';
 
 // ───────────────────────────── Model constants ─────────────────────────────
 
@@ -21,6 +40,7 @@ export const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 export const AI_DAILY_LIMIT = 15;
 const RECOMMEND_CACHE_TTL_SECONDS = 24 * 60 * 60;
+const DIAGNOSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_ORIGIN = 'https://krr-pulse-ai.internal';
 
@@ -35,6 +55,7 @@ export interface AiContext {
 // ───────────────────────────── Schemas ─────────────────────────────
 
 export const BROKER_NAMES = ['Apache Kafka', 'Redis Streams', 'RabbitMQ'] as const;
+const FACT_IDS = BENCHMARK_FACTS.map((f) => f.id) as [string, ...string[]];
 
 const RecommendRequestSchema = z.object({
   expectedTps: z.number().int().min(1).max(10_000_000),
@@ -44,12 +65,17 @@ const RecommendRequestSchema = z.object({
 });
 export type RecommendRequest = z.infer<typeof RecommendRequestSchema>;
 
+/** What the model must return. `evidence` cites fact ids; the server attaches the numbers. */
 export const RecommendationSchema = z.object({
   recommendedBroker: z.enum(BROKER_NAMES),
   confidenceScore: z.number().min(0).max(100),
   summary: z.string().min(1),
   reasons: z.array(z.string().min(1)).min(1),
   tradeOffs: z.array(z.string().min(1)).min(1),
+  evidence: z
+    .array(z.object({ factId: z.enum(FACT_IDS), claim: z.string().min(1) }))
+    .min(2, '벤치마크 근거를 2개 이상 인용해야 합니다.')
+    .max(5),
   suggestedConfig: z.array(
     z.object({
       key: z.string().min(1),
@@ -58,7 +84,15 @@ export const RecommendationSchema = z.object({
     }),
   ),
 });
-export type Recommendation = z.infer<typeof RecommendationSchema>;
+export type ModelRecommendation = z.infer<typeof RecommendationSchema>;
+
+export interface CitedEvidence {
+  factId: string;
+  claim: string;
+  fact: BenchmarkFact;
+}
+
+export type Recommendation = Omit<ModelRecommendation, 'evidence'> & { evidence: CitedEvidence[] };
 
 /** JSON Schema handed to Gemini via `responseJsonSchema` (mirrors the Zod schema). */
 const RECOMMENDATION_JSON_SCHEMA = {
@@ -69,6 +103,20 @@ const RECOMMENDATION_JSON_SCHEMA = {
     summary: { type: 'string', description: 'One or two sentence verdict in Korean' },
     reasons: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 5 },
     tradeOffs: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 4 },
+    evidence: {
+      type: 'array',
+      minItems: 2,
+      maxItems: 4,
+      description: 'Benchmark facts that support the verdict. Cite ids from the fact table only.',
+      items: {
+        type: 'object',
+        properties: {
+          factId: { type: 'string', enum: FACT_IDS },
+          claim: { type: 'string', description: 'What this fact shows for this workload, in Korean (one sentence)' },
+        },
+        required: ['factId', 'claim'],
+      },
+    },
     suggestedConfig: {
       type: 'array',
       minItems: 2,
@@ -84,7 +132,7 @@ const RECOMMENDATION_JSON_SCHEMA = {
       },
     },
   },
-  required: ['recommendedBroker', 'confidenceScore', 'summary', 'reasons', 'tradeOffs', 'suggestedConfig'],
+  required: ['recommendedBroker', 'confidenceScore', 'summary', 'reasons', 'tradeOffs', 'evidence', 'suggestedConfig'],
 } as const;
 
 const BrokerMetricSchema = z.object({
@@ -176,7 +224,7 @@ function canonicalJson(value: unknown): string {
 
 const BASE_HEADERS = {
   'Cache-Control': 'no-store',
-  'Access-Control-Expose-Headers': 'X-RateLimit-Remaining, X-RateLimit-Limit, X-AI-Model, X-AI-Cache',
+  'Access-Control-Expose-Headers': 'X-RateLimit-Remaining, X-RateLimit-Limit, X-AI-Model, X-AI-Cache, X-AI-Request-Id, Server-Timing',
 } as const;
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -263,27 +311,77 @@ function client(env: AiEnv): GoogleGenAI {
 }
 
 function shouldFallback(error: unknown): boolean {
-  // Any failure of the primary model (429 quota, 404 unknown model, 5xx…) falls back once.
+  // Any failure of the primary model (429 quota, 404 unknown model, 5xx, bad JSON…) falls back once.
   if (error instanceof ApiError) return error.status !== 400 || /model/i.test(error.message);
   return true;
 }
 
-async function withFallback<T>(run: (model: string) => Promise<T>): Promise<{ value: T; model: string }> {
-  try {
-    return { value: await run(PRIMARY_MODEL), model: PRIMARY_MODEL };
-  } catch (error) {
-    if (!shouldFallback(error)) throw error;
-    console.warn(
-      JSON.stringify({
-        event: 'ai_fallback',
-        from: PRIMARY_MODEL,
-        to: FALLBACK_MODEL,
-        status: error instanceof ApiError ? error.status : undefined,
-        message: error instanceof Error ? error.message.slice(0, 200) : String(error),
-      }),
-    );
-    return { value: await run(FALLBACK_MODEL), model: FALLBACK_MODEL };
+interface RunResult<T> {
+  value: T;
+  model: string;
+  attempts: Attempt[];
+  usage: TokenUsage | null;
+  llmMs: number;
+}
+
+class AttemptsError extends Error {
+  readonly attempts: Attempt[];
+  readonly usage: TokenUsage | null;
+  constructor(cause: unknown, attempts: Attempt[], usage: TokenUsage | null) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.attempts = attempts;
+    this.usage = usage;
   }
+}
+
+/**
+ * Tries the primary model, then the fallback. `problems` scores an answer (0 = accept);
+ * an answer with problems (e.g. ungrounded numbers) is regenerated on the next model,
+ * and the answer with the fewest problems wins if none is clean.
+ */
+async function runWithFallback<T>(
+  run: (model: string) => Promise<{ value: T; usage: TokenUsage | null }>,
+  problems: (value: T) => number = () => 0,
+): Promise<RunResult<T>> {
+  const attempts: Attempt[] = [];
+  let usage: TokenUsage | null = null;
+  let llmMs = 0;
+  let best: { value: T; model: string; score: number } | null = null;
+  let lastError: unknown = null;
+
+  for (const model of [PRIMARY_MODEL, FALLBACK_MODEL]) {
+    const t0 = Date.now();
+    try {
+      const r = await run(model);
+      const ms = Date.now() - t0;
+      llmMs += ms;
+      usage = addUsage(usage, r.usage);
+      const score = problems(r.value);
+      if (score === 0) {
+        attempts.push({ model, outcome: 'ok', ms });
+        return { value: r.value, model, attempts, usage, llmMs };
+      }
+      attempts.push({ model, outcome: 'ungrounded', ms });
+      console.warn(JSON.stringify({ event: 'ai_regenerate', model, reason: 'ungrounded_numbers', count: score }));
+      if (!best || score < best.score) best = { value: r.value, model, score };
+    } catch (error) {
+      const ms = Date.now() - t0;
+      llmMs += ms;
+      attempts.push({ model, outcome: 'error', ms, status: error instanceof ApiError ? error.status : undefined });
+      lastError = error;
+      console.warn(
+        JSON.stringify({
+          event: 'ai_fallback',
+          from: model,
+          status: error instanceof ApiError ? error.status : undefined,
+          message: error instanceof Error ? error.message.slice(0, 200) : String(error),
+        }),
+      );
+      if (!shouldFallback(error)) break;
+    }
+  }
+  if (best) return { value: best.value, model: best.model, attempts, usage, llmMs };
+  throw new AttemptsError(lastError, attempts, usage);
 }
 
 const LOSS_LABEL: Record<RecommendRequest['messageLossTolerance'], string> = {
@@ -297,6 +395,13 @@ const OPS_LABEL: Record<RecommendRequest['opsOverhead'], string> = {
   dedicated: '전담 플랫폼 팀 보유',
 };
 
+const GROUNDING_RULES = [
+  '규칙:',
+  '- 측정 수치(TPS, ms, 초, 건, %)는 아래에 주어진 데이터에 있는 값만 그대로 쓴다. 없는 수치를 추정해 만들지 않는다.',
+  '- 설정 키와 값은 반드시 `acks=all`처럼 백틱 코드로 쓴다.',
+  '- 데이터가 이 판단에 직접 맞지 않으면(예: 측정 TPS가 요구 TPS보다 훨씬 낮음) 그 한계를 tradeOffs나 본문에서 밝힌다.',
+].join('\n');
+
 function recommendPrompt(input: RecommendRequest): string {
   return [
     '다음 워크로드에 가장 적합한 메시지 브로커를 Apache Kafka, Redis Streams, RabbitMQ 중 정확히 1개 추천해 줘.',
@@ -306,17 +411,82 @@ function recommendPrompt(input: RecommendRequest): string {
     `- 메시지 유실 허용치: ${LOSS_LABEL[input.messageLossTolerance]}`,
     `- 운영 여력: ${OPS_LABEL[input.opsOverhead]}`,
     '',
-    'confidenceScore는 0~100 정수, summary/reasons/tradeOffs/note는 한국어로 간결하게 작성해.',
+    '참고할 수 있는 실측 벤치마크 사실 표 (id | 브로커 | 항목 = 값 (출처)):',
+    factsForPrompt(),
+    '',
+    GROUNDING_RULES,
+    '- evidence에는 판단을 뒷받침하는 사실 id를 2~4개 인용하고, claim에는 그 수치가 이 워크로드에 주는 의미를 한 문장으로 쓴다.',
+    '',
+    'confidenceScore는 0~100 정수, summary/reasons/tradeOffs/claim/note는 한국어로 간결하게 작성해.',
     'suggestedConfig에는 추천 브로커의 실제 설정 키(예: acks, min.insync.replicas, MAXLEN, x-queue-type, prefetch)와 초기값을 넣어.',
   ].join('\n');
 }
 
 const SYSTEM_INSTRUCTION =
-  '너는 Kafka, Redis Streams, RabbitMQ를 실무에서 운영해 본 시니어 메시징 아키텍트다. 근거 없는 수치를 지어내지 말고, 주어진 조건에 맞춰 판단한다.';
+  '너는 Kafka, Redis Streams, RabbitMQ를 실무에서 운영해 본 시니어 메시징 아키텍트다. 근거 없는 수치를 지어내지 말고, 주어진 조건과 측정 데이터에 맞춰 판단한다.';
+
+/** Replaces cited ids with the server's own fact rows (deduplicated). */
+function attachFacts(rec: ModelRecommendation): Recommendation {
+  const seen = new Set<string>();
+  const evidence: CitedEvidence[] = [];
+  for (const e of rec.evidence) {
+    const fact = FACT_BY_ID.get(e.factId);
+    if (!fact || seen.has(e.factId)) continue;
+    seen.add(e.factId);
+    evidence.push({ factId: e.factId, claim: e.claim, fact });
+  }
+  return { ...rec, evidence };
+}
+
+export function groundRecommendation(rec: Recommendation, input: RecommendRequest): GroundingReport {
+  const allowed = buildAllowed([
+    ...factNumbers(),
+    { value: input.expectedTps, unit: 'TPS' },
+    { value: Math.round(rec.confidenceScore), unit: '%' },
+  ]);
+  return checkGrounding(
+    [
+      { field: 'summary', text: rec.summary },
+      ...rec.reasons.map((text, i) => ({ field: `reasons[${i}]`, text })),
+      ...rec.tradeOffs.map((text, i) => ({ field: `tradeOffs[${i}]`, text })),
+      ...rec.evidence.map((e, i) => ({ field: `evidence[${i}].claim`, text: e.claim })),
+      ...rec.suggestedConfig.map((c, i) => ({ field: `suggestedConfig[${i}].note`, text: c.note ?? '' })),
+    ],
+    allowed,
+    rec.evidence.length,
+  );
+}
+
+/** Distinct throughput / p99 values the user submitted (payload size is context, not a claim). */
+function diagnoseInputs(input: DiagnoseRequest): AllowedNumber[] {
+  const all = [input.kafka, input.redisStreams, input.rabbitmq].flatMap((m) => [
+    { value: m.throughputTps, unit: 'TPS' },
+    { value: m.p99LatencyMs, unit: 'ms' },
+  ]);
+  return all.filter((n, i) => all.findIndex((o) => o.unit === n.unit && o.value === n.value) === i);
+}
+
+export function groundDiagnosis(text: string, input: DiagnoseRequest): GroundingReport {
+  const inputs = diagnoseInputs(input);
+  const allowed = buildAllowed([...inputs, ...factNumbers()]);
+  return checkGrounding([{ field: 'report', text }], allowed, countCitations(text, inputs));
+}
+
+function telemetryHeaders(t: Telemetry): Record<string, string> {
+  return { 'X-AI-Request-Id': t.requestId, 'Server-Timing': serverTiming(t), 'X-AI-Cache': t.cache, ...(t.model ? { 'X-AI-Model': t.model } : {}) };
+}
 
 // ───────────────────────────── Handlers ─────────────────────────────
 
+interface CachedRecommendation {
+  recommendation: Recommendation;
+  model: string;
+  grounding: GroundingReport;
+}
+
 async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip: string): Promise<Response> {
+  const startedAt = Date.now();
+  const requestId = newRequestId();
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
   const parsed = RecommendRequestSchema.safeParse(body.value);
@@ -324,13 +494,27 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
     return json(400, { error: 'INVALID_REQUEST', message: '입력값이 올바르지 않습니다.', issues: parsed.error.issues });
   }
 
-  const cacheKey = `recommend/${await sha256Hex(canonicalJson(parsed.data))}`;
+  const cacheKey = `recommend/v2/${await sha256Hex(canonicalJson(parsed.data))}`;
   const cached = await cacheGet(cacheKey);
   if (cached) {
     // Cache hits don't call the LLM and don't consume the daily quota.
     const quota = await readQuota(ip);
-    const data = JSON.parse(cached) as { recommendation: Recommendation; model: string };
-    return json(200, { ...data, cached: true }, { ...quotaHeaders(quota), 'X-AI-Cache': 'HIT', 'X-AI-Model': data.model });
+    const data = JSON.parse(cached) as CachedRecommendation;
+    const telemetry: Telemetry = {
+      requestId,
+      endpoint: 'recommend',
+      model: data.model,
+      cache: 'HIT',
+      latencyMs: Date.now() - startedAt,
+      llmMs: null,
+      ttftMs: null,
+      tokens: null,
+      attempts: [],
+      fallbackUsed: false,
+      grounding: groundingSummary(data.grounding),
+    };
+    logTelemetry(telemetry);
+    return json(200, { ...data, cached: true, telemetry }, { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) });
   }
 
   const before = await readQuota(ip);
@@ -341,37 +525,81 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
   const quota = await consumeQuota(ip);
 
   const ai = client(env);
-  let result: { value: Recommendation; model: string };
+  let result: RunResult<{ recommendation: Recommendation; grounding: GroundingReport }>;
   try {
-    result = await withFallback(async (model) => {
-      const response = await ai.models.generateContent({
-        model,
-        contents: recommendPrompt(parsed.data),
-        config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
-          responseMimeType: 'application/json',
-          responseJsonSchema: RECOMMENDATION_JSON_SCHEMA,
-          temperature: 0.2,
-        },
-      });
-      let raw: unknown;
-      try {
-        raw = JSON.parse(response.text ?? '');
-      } catch {
-        throw new Error('Model returned non-JSON output');
-      }
-      const checked = RecommendationSchema.safeParse(raw);
-      if (!checked.success) throw new Error(`Model output failed schema validation: ${checked.error.message.slice(0, 200)}`);
-      return checked.data;
-    });
+    result = await runWithFallback(
+      async (model) => {
+        const response = await ai.models.generateContent({
+          model,
+          contents: recommendPrompt(parsed.data),
+          config: {
+            systemInstruction: SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json',
+            responseJsonSchema: RECOMMENDATION_JSON_SCHEMA,
+            temperature: 0.2,
+          },
+        });
+        let raw: unknown;
+        try {
+          raw = JSON.parse(response.text ?? '');
+        } catch {
+          throw new Error('Model returned non-JSON output');
+        }
+        const checked = RecommendationSchema.safeParse(raw);
+        if (!checked.success) throw new Error(`Model output failed schema validation: ${checked.error.message.slice(0, 200)}`);
+        const recommendation = attachFacts(checked.data);
+        if (recommendation.evidence.length < 2) throw new Error('Model cited fewer than 2 distinct benchmark facts');
+        return {
+          value: { recommendation, grounding: groundRecommendation(recommendation, parsed.data) },
+          usage: usageFrom(response.usageMetadata),
+        };
+      },
+      (v) => v.grounding.ungrounded.length,
+    );
   } catch (error) {
-    console.error(JSON.stringify({ event: 'ai_recommend_failed', message: error instanceof Error ? error.message.slice(0, 300) : String(error) }));
-    return json(502, { error: 'AI_UPSTREAM_ERROR', message: 'AI 모델 호출에 실패했습니다. 잠시 후 다시 시도해 주세요.' }, quotaHeaders(quota));
+    const attempts = error instanceof AttemptsError ? error.attempts : [];
+    const telemetry: Telemetry = {
+      requestId,
+      endpoint: 'recommend',
+      model: null,
+      cache: 'MISS',
+      latencyMs: Date.now() - startedAt,
+      llmMs: attempts.reduce((s, a) => s + a.ms, 0),
+      ttftMs: null,
+      tokens: error instanceof AttemptsError ? error.usage : null,
+      attempts,
+      fallbackUsed: attempts.length > 1,
+      grounding: null,
+    };
+    logTelemetry(telemetry);
+    console.error(JSON.stringify({ event: 'ai_recommend_failed', requestId, message: error instanceof Error ? error.message.slice(0, 300) : String(error) }));
+    return json(
+      502,
+      { error: 'AI_UPSTREAM_ERROR', message: 'AI 모델 호출에 실패했습니다. 잠시 후 다시 시도해 주세요.', telemetry },
+      { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) },
+    );
   }
 
-  const payload = { recommendation: result.value, model: result.model };
-  ctx.waitUntil(cachePut(cacheKey, JSON.stringify(payload), RECOMMEND_CACHE_TTL_SECONDS));
-  return json(200, { ...payload, cached: false }, { ...quotaHeaders(quota), 'X-AI-Cache': 'MISS', 'X-AI-Model': result.model });
+  const { recommendation, grounding } = result.value;
+  const payload: CachedRecommendation = { recommendation, model: result.model, grounding };
+  // Only verified answers are cached, so a flagged one is never served again for 24h.
+  if (grounding.status === 'verified') ctx.waitUntil(cachePut(cacheKey, JSON.stringify(payload), RECOMMEND_CACHE_TTL_SECONDS));
+
+  const telemetry: Telemetry = {
+    requestId,
+    endpoint: 'recommend',
+    model: result.model,
+    cache: 'MISS',
+    latencyMs: Date.now() - startedAt,
+    llmMs: result.llmMs,
+    ttftMs: null,
+    tokens: result.usage,
+    attempts: result.attempts,
+    fallbackUsed: result.model !== PRIMARY_MODEL,
+    grounding: groundingSummary(grounding),
+  };
+  logTelemetry(telemetry);
+  return json(200, { ...payload, cached: false, telemetry }, { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) });
 }
 
 function diagnosePrompt(input: DiagnoseRequest): string {
@@ -388,22 +616,93 @@ function diagnosePrompt(input: DiagnoseRequest): string {
     row('RabbitMQ', input.rabbitmq),
     '',
     '이 수치를 근거로 한국어 Markdown 진단 리포트를 작성해 줘. 구성:',
-    '1. **한 줄 요약**',
-    '2. **브로커별 병목 진단** (각 브로커의 가장 유력한 병목 원인: 배치/fetch, ACK·prefetch, 메모리·MAXLEN, 디스크 fsync, 직렬화, 네트워크 등)',
+    '1. **한 줄 요약** (가장 두드러진 브로커와 그 수치를 인용)',
+    '2. **브로커별 병목 진단** (브로커마다 표의 처리량 또는 P99 수치를 그대로 인용하고, 가장 유력한 병목 원인: 배치/fetch, ACK·prefetch, 메모리·MAXLEN, 디스크 fsync, 직렬화, 네트워크 등)',
     '3. **즉시 해볼 튜닝** (설정 키와 값 위주, 브로커별 2~3개)',
     '4. **추가로 측정하면 좋은 지표**',
-    '수치가 비현실적이거나 측정 조건이 불분명하면 그 점을 먼저 짚어 줘. 600단어 이내.',
+    '',
+    GROUNDING_RULES,
+    '- 표에 있는 값끼리의 차이나 배수는 써도 된다.',
+    '',
+    '수치가 비현실적이거나 측정 조건이 불분명하면 그 점을 한 줄 요약 바로 아래에서 먼저 짚어 줘. 600단어 이내.',
   ]
     .filter((line, i, arr) => !(line === '' && arr[i - 1] === ''))
     .join('\n');
 }
 
+interface CachedDiagnosis {
+  text: string;
+  model: string;
+  grounding: GroundingReport;
+}
+
+function sseResponse(readable: ReadableStream<Uint8Array>, headers: Record<string, string>): Response {
+  return new Response(readable, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      ...BASE_HEADERS,
+      'Cache-Control': 'no-cache, no-transform',
+      ...headers,
+    },
+  });
+}
+
+function sseWriter() {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const encoder = new TextEncoder();
+  const send = (event: string, data: unknown) => writer.write(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+  return { readable, send, close: () => writer.close().catch(() => {}) };
+}
+
+function publicGrounding(g: GroundingReport, totalInputs: number) {
+  return { ...g, totalInputs, ungrounded: g.ungrounded.map((u) => ({ text: u.text, field: u.field })) };
+}
+
 async function handleDiagnose(request: Request, env: AiEnv, ctx: AiContext, ip: string): Promise<Response> {
+  const startedAt = Date.now();
+  const requestId = newRequestId();
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
   const parsed = DiagnoseRequestSchema.safeParse(body.value);
   if (!parsed.success) {
     return json(400, { error: 'INVALID_REQUEST', message: '벤치마크 지표 형식이 올바르지 않습니다.', issues: parsed.error.issues });
+  }
+  const totalInputs = diagnoseInputs(parsed.data).length;
+
+  // Same numbers → replay the stored report over the same SSE protocol, without an LLM call or quota.
+  const cacheKey = `diagnose/v1/${await sha256Hex(canonicalJson(parsed.data))}`;
+  const cachedRaw = await cacheGet(cacheKey);
+  if (cachedRaw) {
+    const quota = await readQuota(ip);
+    const cached = JSON.parse(cachedRaw) as CachedDiagnosis;
+    const telemetry: Telemetry = {
+      requestId,
+      endpoint: 'diagnose',
+      model: cached.model,
+      cache: 'HIT',
+      latencyMs: Date.now() - startedAt,
+      llmMs: null,
+      ttftMs: null,
+      tokens: null,
+      attempts: [],
+      fallbackUsed: false,
+      grounding: groundingSummary(cached.grounding),
+    };
+    logTelemetry(telemetry);
+    const sse = sseWriter();
+    const replay = (async () => {
+      await sse.send('meta', { model: cached.model, cached: true, remaining: quota.remaining, limit: AI_DAILY_LIMIT, requestId });
+      for (let i = 0; i < cached.text.length; i += 120) await sse.send('delta', { text: cached.text.slice(i, i + 120) });
+      await sse.send('grounding', publicGrounding(cached.grounding, totalInputs));
+      await sse.send('done', { model: cached.model, telemetry });
+      await sse.close();
+    })();
+    ctx.waitUntil(replay);
+    return sseResponse(sse.readable, { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) });
   }
 
   const before = await readQuota(ip);
@@ -414,55 +713,86 @@ async function handleDiagnose(request: Request, env: AiEnv, ctx: AiContext, ip: 
   const quota = await consumeQuota(ip);
 
   const ai = client(env);
-  let started: { value: AsyncGenerator<{ text?: string }>; model: string };
+  type Chunk = { text?: string; usageMetadata?: Parameters<typeof usageFrom>[0] };
+  let started: RunResult<AsyncGenerator<Chunk>>;
   try {
     // Fallback applies to opening the stream (where 404/429 surface).
-    started = await withFallback((model) =>
-      ai.models.generateContentStream({
+    started = await runWithFallback(async (model) => ({
+      value: (await ai.models.generateContentStream({
         model,
         contents: diagnosePrompt(parsed.data),
         config: { systemInstruction: SYSTEM_INSTRUCTION, temperature: 0.4 },
-      }),
-    );
+      })) as AsyncGenerator<Chunk>,
+      usage: null,
+    }));
   } catch (error) {
-    console.error(JSON.stringify({ event: 'ai_diagnose_failed', message: error instanceof Error ? error.message.slice(0, 300) : String(error) }));
+    const attempts = error instanceof AttemptsError ? error.attempts : [];
+    logTelemetry({
+      requestId,
+      endpoint: 'diagnose',
+      model: null,
+      cache: 'MISS',
+      latencyMs: Date.now() - startedAt,
+      llmMs: attempts.reduce((s, a) => s + a.ms, 0),
+      ttftMs: null,
+      tokens: null,
+      attempts,
+      fallbackUsed: attempts.length > 1,
+      grounding: null,
+    });
+    console.error(JSON.stringify({ event: 'ai_diagnose_failed', requestId, message: error instanceof Error ? error.message.slice(0, 300) : String(error) }));
     return json(502, { error: 'AI_UPSTREAM_ERROR', message: 'AI 모델 호출에 실패했습니다. 잠시 후 다시 시도해 주세요.' }, quotaHeaders(quota));
   }
 
-  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-  const writer = writable.getWriter();
-  const encoder = new TextEncoder();
-  const send = (event: string, data: unknown) =>
-    writer.write(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-
+  const sse = sseWriter();
+  const streamStart = Date.now();
   const pump = (async () => {
+    let text = '';
+    let ttftMs: number | null = null;
+    let usage: TokenUsage | null = null;
     try {
-      await send('meta', { model: started.model, cached: false, remaining: quota.remaining, limit: AI_DAILY_LIMIT });
+      await sse.send('meta', { model: started.model, cached: false, remaining: quota.remaining, limit: AI_DAILY_LIMIT, requestId });
       for await (const chunk of started.value) {
-        const text = chunk.text;
-        if (text) await send('delta', { text });
+        if (chunk.usageMetadata) usage = usageFrom(chunk.usageMetadata);
+        const piece = chunk.text;
+        if (!piece) continue;
+        if (ttftMs === null) ttftMs = Date.now() - startedAt;
+        text += piece;
+        await sse.send('delta', { text: piece });
       }
-      await send('done', { model: started.model });
+      const grounding = groundDiagnosis(text, parsed.data);
+      await sse.send('grounding', publicGrounding(grounding, totalInputs));
+      const telemetry: Telemetry = {
+        requestId,
+        endpoint: 'diagnose',
+        model: started.model,
+        cache: 'MISS',
+        latencyMs: Date.now() - startedAt,
+        llmMs: started.llmMs + (Date.now() - streamStart),
+        ttftMs,
+        tokens: usage,
+        attempts: started.attempts,
+        fallbackUsed: started.model !== PRIMARY_MODEL,
+        grounding: groundingSummary(grounding),
+      };
+      logTelemetry(telemetry);
+      await sse.send('done', { model: started.model, telemetry });
+      if (text && grounding.status === 'verified') {
+        await cachePut(cacheKey, JSON.stringify({ text, model: started.model, grounding } satisfies CachedDiagnosis), DIAGNOSE_CACHE_TTL_SECONDS);
+      }
     } catch (error) {
-      await send('error', { message: error instanceof Error ? error.message.slice(0, 200) : '스트리밍 중 오류가 발생했습니다.' }).catch(() => {});
+      await sse.send('error', { message: error instanceof Error ? error.message.slice(0, 200) : '스트리밍 중 오류가 발생했습니다.' }).catch(() => {});
     } finally {
-      await writer.close().catch(() => {});
+      await sse.close();
     }
   })();
   ctx.waitUntil(pump);
 
-  return new Response(readable, {
-    status: 200,
-    headers: {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-      ...BASE_HEADERS,
-      'Cache-Control': 'no-cache, no-transform',
-      ...quotaHeaders(quota),
-      'X-AI-Cache': 'MISS',
-      'X-AI-Model': started.model,
-    },
+  return sseResponse(sse.readable, {
+    ...quotaHeaders(quota),
+    'X-AI-Cache': 'MISS',
+    'X-AI-Model': started.model,
+    'X-AI-Request-Id': requestId,
   });
 }
 
