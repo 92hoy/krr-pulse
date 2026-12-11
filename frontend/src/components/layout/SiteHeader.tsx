@@ -38,7 +38,7 @@ function AppTabs({ route, running, className = '' }: { route: AppRoute; running:
   const icon = (id: AppTabId) =>
     id === 'ai' ? <Sparkles className="h-3.5 w-3.5" aria-hidden /> : <Activity className="h-3.5 w-3.5" aria-hidden />;
   return (
-    <nav aria-label="상단 탭" className={`grid grid-cols-2 gap-1 rounded-xl border border-line bg-surface/80 p-1 ${className}`}>
+    <nav aria-label="상단 탭" className={`grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-canvas/70 p-1 shadow-[inset_0_1px_0_rgb(255_255_255/0.03)] ${className}`}>
       {APP_TABS.map((t) => {
         const active = t.id === current;
         return (
@@ -46,12 +46,12 @@ function AppTabs({ route, running, className = '' }: { route: AppRoute; running:
             key={t.id}
             href={t.id === 'benchmark' && current === 'benchmark' ? undefined : t.hash}
             aria-current={active ? 'page' : undefined}
-            className={`relative flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-[13px] ${
+            className={`relative flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kafka/60 sm:text-[13px] ${
               active
                 ? t.id === 'ai'
-                  ? 'bg-kafka/20 text-indigo-100 ring-1 ring-kafka/40'
-                  : 'bg-elevated text-white ring-1 ring-line-focus'
-                : 'cursor-pointer text-slate-400 hover:bg-white/5 hover:text-slate-100'
+                  ? 'bg-kafka/25 text-white shadow-[0_0_18px_-6px_rgb(99_102_241/0.8)] ring-1 ring-kafka/50'
+                  : 'bg-white/[0.09] text-white shadow-sm ring-1 ring-white/20'
+                : 'cursor-pointer text-slate-300 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
             {icon(t.id)}
@@ -70,13 +70,15 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
   const section = sectionFor(route);
   const { easyMode, toggleEasyMode } = useEasyGuide();
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-canvas/80 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0c111d]/85 shadow-[0_8px_24px_-12px_rgb(0_0_0/0.6)] backdrop-blur-xl backdrop-saturate-150">
+      {/* Thin brand-tinted top edge so the bar reads as its own layer over the page */}
+      <div aria-hidden className="h-px bg-gradient-to-r from-kafka/0 via-kafka/40 to-rabbit/0" />
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:h-16 sm:px-6">
         <a href="#/" className="flex shrink-0 items-center gap-2.5" aria-label="KRR Pulse 홈">
           <img src="/favicon.svg" alt="" className="h-8 w-8 rounded-lg ring-1 ring-line sm:h-9 sm:w-9" />
           <div className="leading-tight">
             <div className="text-[15px] font-bold tracking-tight text-white sm:text-base">KRR Pulse</div>
-            <div className="hidden text-[11px] text-slate-500 sm:block">메시지 브로커 관제실</div>
+            <div className="hidden text-[11px] text-slate-400 sm:block">메시지 브로커 관제실</div>
           </div>
         </a>
 
@@ -90,8 +92,8 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
                 key={s.id}
                 href={s.hash}
                 aria-current={active ? 'page' : undefined}
-                className={`relative flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
-                  active ? 'bg-elevated text-white' : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
+                className={`relative flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kafka/60 ${
+                  active ? 'bg-white/[0.09] text-white ring-1 ring-white/15' : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
                 <RouteIcon route={s.id} />
@@ -113,7 +115,7 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
               easyMode
                 ? 'border-kafka/40 bg-kafka/15 text-indigo-200'
-                : 'border-line bg-elevated/60 text-slate-400 hover:border-line-focus hover:text-slate-100'
+                : 'border-white/10 bg-elevated/70 text-slate-300 hover:border-line-focus hover:text-white'
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" aria-hidden />
@@ -127,7 +129,7 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
             href={REPO_URL}
             target="_blank"
             rel="noreferrer"
-            className="hidden h-8 w-8 items-center justify-center rounded-lg border border-line text-slate-400 hover:border-line-focus hover:text-white sm:flex"
+            className="hidden h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-slate-300 hover:border-line-focus hover:text-white sm:flex"
             aria-label="GitHub 저장소"
           >
             <GitHubIcon />
@@ -135,7 +137,7 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
         </div>
       </div>
 
-      <div className="border-t border-line/60 px-4 py-2 sm:hidden">
+      <div className="border-t border-white/[0.07] px-4 py-2 sm:hidden">
         <AppTabs route={route} running={running.size > 0} />
       </div>
 
@@ -147,7 +149,7 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
 /** Second-level tabs for the four experiments; scrolls sideways on narrow screens. */
 function LabTabs({ route, running }: { route: RouteId; running: Set<RouteId> }) {
   return (
-    <div className="border-t border-line/60">
+    <div className="border-t border-white/[0.07]">
       <nav
         className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] sm:px-6 [&::-webkit-scrollbar]:hidden"
         aria-label="실험 메뉴"
@@ -161,8 +163,8 @@ function LabTabs({ route, running }: { route: RouteId; running: Set<RouteId> }) 
               aria-current={active ? 'page' : undefined}
               className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium transition ${
                 active
-                  ? 'border-line-focus bg-elevated text-white'
-                  : 'border-transparent text-slate-400 hover:border-line hover:text-slate-100'
+                  ? 'border-white/20 bg-white/[0.09] text-white'
+                  : 'border-transparent text-slate-300 hover:border-line hover:text-white'
               }`}
             >
               <span className="num text-[11px] text-slate-500">0{i + 1}</span>
@@ -183,7 +185,7 @@ export function BottomNav({ route, state }: { route: AppRoute; state: ArenaState
   const section = sectionFor(route);
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0c111d]/90 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-12px_rgb(0_0_0/0.6)] backdrop-blur-xl md:hidden"
       aria-label="주 메뉴"
     >
       <ul className="grid grid-cols-3">
@@ -194,7 +196,7 @@ export function BottomNav({ route, state }: { route: AppRoute; state: ArenaState
               <a
                 href={s.hash}
                 aria-current={active ? 'page' : undefined}
-                className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${active ? 'text-white' : 'text-slate-500'}`}
+                className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${active ? 'text-white' : 'text-slate-400'}`}
               >
                 {active && <span className={`absolute inset-x-8 top-0 h-0.5 rounded-full ${TRIO}`} aria-hidden />}
                 <span className="relative" aria-hidden>
