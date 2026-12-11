@@ -78,15 +78,21 @@ function Segmented<T extends string | boolean>({
   value,
   onChange,
   options,
+  info,
 }: {
   label: string;
+  /** Short explanation shown in an ⓘ tooltip next to the label. */
+  info?: ReactNode;
   value: T;
   onChange: (v: T) => void;
   options: { value: T; label: string; hint?: string }[];
 }) {
   return (
     <fieldset>
-      <legend className="text-xs font-medium text-slate-400">{label}</legend>
+      <legend className="flex items-center gap-1 text-xs font-medium text-slate-400">
+        {label}
+        {info && <InfoTip label={label}>{info}</InfoTip>}
+      </legend>
       <div className="mt-2 grid grid-cols-3 gap-1.5">
         {options.map((o) => {
           const active = o.value === value;
@@ -187,9 +193,15 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
       <div className="mt-5 grid gap-5 lg:grid-cols-5">
         <div className="flex flex-col gap-4 lg:col-span-2">
           <div>
-            <label htmlFor="ai-tps" className="text-xs font-medium text-slate-400">
-              예상 TPS (초당 메시지)
-            </label>
+            <div className="flex items-center gap-1">
+              <label htmlFor="ai-tps" className="text-xs font-medium text-slate-400">
+                예상 TPS (초당 메시지)
+              </label>
+              <InfoTip label="예상 TPS">
+                피크 시간에 1초 동안 들어올 메시지 수입니다. 수만 TPS 이상이면 파티션으로 수평 확장하는 Kafka 쪽으로, 수백~수천 TPS면 운영이 가벼운
+                RabbitMQ · Redis Streams도 후보가 됩니다. 실측 범위(최대 약 5만 TPS)를 넘으면 AI가 그 한계를 함께 알려 줍니다.
+              </InfoTip>
+            </div>
             <input
               id="ai-tps"
               type="number"
@@ -217,6 +229,12 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
           </div>
           <Segmented<boolean>
             label="엄격한 순서 보장"
+            info={
+              <>
+                같은 키(예: 주문 번호)의 메시지를 보낸 순서대로 처리해야 하는지입니다. 필요하면 파티션 단위 순서를 보장하는 Kafka가 유리하고, RabbitMQ는
+                단일 컨슈머(Single Active Consumer)처럼 처리량을 줄이는 구성이 필요합니다.
+              </>
+            }
             value={input.strictOrdering}
             onChange={(v) => setInput((s) => ({ ...s, strictOrdering: v }))}
             options={[
@@ -226,6 +244,12 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
           />
           <Segmented<LossTolerance>
             label="메시지 유실 허용치"
+            info={
+              <>
+                장애가 나도 메시지를 하나도 잃으면 안 되는지입니다. &lsquo;불가&rsquo;면 복제와 디스크 기록(Kafka <code className="num">acks=all</code>, RabbitMQ
+                quorum 큐)을 권하고, &lsquo;허용&rsquo;이면 최신 값이 중요한 시세 · 로그처럼 인메모리 Redis Streams가 후보가 됩니다.
+              </>
+            }
             value={input.messageLossTolerance}
             onChange={(v) => setInput((s) => ({ ...s, messageLossTolerance: v }))}
             options={[
@@ -236,6 +260,12 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
           />
           <Segmented<OpsOverhead>
             label="운영 여력"
+            info={
+              <>
+                브로커를 직접 운영 · 튜닝할 사람이 있는지입니다. 여력이 적으면 구성이 단순한 RabbitMQ나 이미 쓰는 Redis를, 전담 팀이 있으면 클러스터 · 파티션 관리가
+                필요한 Kafka도 부담 없이 고를 수 있습니다.
+              </>
+            }
             value={input.opsOverhead}
             onChange={(v) => setInput((s) => ({ ...s, opsOverhead: v }))}
             options={[
