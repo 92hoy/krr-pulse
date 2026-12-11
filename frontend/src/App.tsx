@@ -11,6 +11,7 @@ import { IsolationPage, RacePage, ReplayPage, SpikePage } from './pages/Experime
 import type { BrokerId } from './types/brokerArena';
 import { OverviewPage } from './pages/OverviewPage';
 import { CodePage } from './pages/CodePage';
+import { LabPager } from './pages/ExperimentLayout';
 
 export default function App() {
   const { state, actions } = useBrokerArena();
@@ -59,6 +60,7 @@ export default function App() {
         {route === 'code' && <CodePage />}
         {route === 'isolation' && <IsolationPage state={state} actions={actions} onOpenDlq={openDlq} />}
         {route === 'ai' && <AiAdvisorPage snapshot={aiSnapshot} />}
+        {route !== 'ai' && <LabPager route={route} />}
       </main>
 
       <div className="relative pb-16 md:pb-0">
