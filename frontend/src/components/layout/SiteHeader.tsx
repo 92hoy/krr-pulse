@@ -1,9 +1,11 @@
 import { Activity, BookOpen, Sparkles } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { useEasyGuide } from '../../hooks/useEasyGuide';
 import { APP_TABS, LAB_ROUTES, SECTIONS, appTabOf, sectionOf, type AppRoute, type AppTabId, type RouteId, type SectionId } from '../../lib/routes';
 import { BROKERS, type ArenaState } from '../../types/brokerArena';
 import { RouteIcon } from '../icons';
 import { ModeBadge } from '../TopControlBar';
+import { GuideButton } from './SiteGuide';
 
 export const REPO_URL = 'https://github.com/92hoy/krr-pulse';
 const TRIO = 'bg-gradient-to-r from-kafka via-redis to-rabbit';
@@ -69,8 +71,19 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
   const running = runningRoutes(state);
   const section = sectionFor(route);
   const { easyMode, toggleEasyMode } = useEasyGuide();
+  const ref = useRef<HTMLElement>(null);
+  // Publish the header height so in-page sticky navs can sit right under it.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty('--header-h', `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0c111d]/85 shadow-[0_8px_24px_-12px_rgb(0_0_0/0.6)] backdrop-blur-xl backdrop-saturate-150">
+    <header ref={ref} className="sticky top-0 z-40 border-b border-white/10 bg-[#0c111d]/85 shadow-[0_8px_24px_-12px_rgb(0_0_0/0.6)] backdrop-blur-xl backdrop-saturate-150">
       {/* Thin brand-tinted top edge so the bar reads as its own layer over the page */}
       <div aria-hidden className="h-px bg-gradient-to-r from-kafka/0 via-kafka/40 to-rabbit/0" />
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:h-16 sm:px-6">
@@ -107,6 +120,7 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
+          <GuideButton />
           <button
             type="button"
             onClick={toggleEasyMode}

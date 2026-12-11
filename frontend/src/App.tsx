@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { DlqDetailDrawer } from './components/dlq/DlqDetailDrawer';
 import { BottomNav, SiteFooter, SiteHeader } from './components/layout/SiteHeader';
+import { SiteGuide } from './components/layout/SiteGuide';
 import { useBrokerArena } from './hooks/useBrokerArena';
 import { EasyGuideProvider } from './hooks/useEasyGuide';
 import { AI_HASH, useHashRoute } from './lib/routes';
@@ -64,6 +65,8 @@ export default function App() {
         <SiteFooter state={state} />
       </div>
       <BottomNav route={route} state={state} />
+
+      <SiteGuide />
 
       <DlqDetailDrawer
         open={dlqOpen}
