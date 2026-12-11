@@ -83,6 +83,8 @@ function derived(values: AllowedNumber[]): AllowedNumber[] {
       const b = values[j].value;
       if (a > b) out.push({ value: a - b, unit: values[i].unit });
       if (b > 0 && a > b) out.push({ value: Math.round(((a - b) / b) * 100), unit: '%' });
+      // "88% 낮다" / "12% 수준": decrease relative to the larger value and plain share.
+      if (a > 0 && a > b) out.push({ value: Math.round(((a - b) / a) * 100), unit: '%' }, { value: Math.round((b / a) * 100), unit: '%' });
     }
   }
   return out;
