@@ -157,6 +157,28 @@ test('recommend: if every model invents numbers, the answer is flagged and not c
   globalThis.fetch = realFetch;
 });
 
+test('recommend: a transient 429 on the fallback gets one retry after a short backoff', async () => {
+  calls = [];
+  let fallbackHits = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input instanceof Request ? input.url : input);
+    calls.push(url);
+    const busy = url.includes(PRIMARY_MODEL) || (fallbackHits += 1) === 1;
+    if (busy) {
+      return new Response(JSON.stringify({ error: { code: 429, message: 'quota', status: 'RESOURCE_EXHAUSTED' } }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return geminiJson(RECOMMENDATION);
+  }) as typeof fetch;
+  const res = await worker.fetch(post('/api/ai/recommend', { expectedTps: 9, strictOrdering: true, messageLossTolerance: 'none', opsOverhead: 'minimal' }, '198.51.100.10'), env);
+  const body = (await res.json()) as RecommendBody;
+  assert.equal(res.status, 200);
+  assert.deepEqual(body.telemetry.attempts.map((a) => a.outcome), ['error', 'error', 'ok']);
+  globalThis.fetch = realFetch;
+});
+
 test('recommend: rejects model output that fails the Zod schema (unknown broker, no evidence)', async () => {
   mockGemini({ fallback: { recommendedBroker: 'NATS', confidenceScore: 3 } });
   const res = await worker.fetch(post('/api/ai/recommend', { expectedTps: 7, strictOrdering: false, messageLossTolerance: 'low', opsOverhead: 'minimal' }, '198.51.100.2'), env);

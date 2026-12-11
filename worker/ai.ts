@@ -339,8 +339,24 @@ class AttemptsError extends Error {
  * an answer with problems (e.g. ungrounded numbers) is regenerated on the next model,
  * and the answer with the fewest problems wins if none is clean.
  */
+function isTransient(error: unknown): boolean {
+  if (error instanceof ApiError) return [429, 500, 502, 503, 504].includes(error.status);
+  return error instanceof Error && /abort|timeout/i.test(`${error.name} ${error.message}`);
+}
+
+/**
+ * Attempt plan: the primary model gets a time budget so a slow or overloaded model can't hold the
+ * request for minutes; the fallback gets one extra try after a short backoff when the failure was
+ * transient (429 / 5xx / timeout). The budget covers the call (or opening a stream), not streaming.
+ */
+const ATTEMPT_PLAN = [
+  { model: PRIMARY_MODEL, timeoutMs: 20_000, backoffMs: 0, onlyAfterTransient: false },
+  { model: FALLBACK_MODEL, timeoutMs: 25_000, backoffMs: 0, onlyAfterTransient: false },
+  { model: FALLBACK_MODEL, timeoutMs: 25_000, backoffMs: 1_500, onlyAfterTransient: true },
+] as const;
+
 async function runWithFallback<T>(
-  run: (model: string) => Promise<{ value: T; usage: TokenUsage | null }>,
+  run: (model: string, signal: AbortSignal) => Promise<{ value: T; usage: TokenUsage | null }>,
   problems: (value: T) => number = () => 0,
 ): Promise<RunResult<T>> {
   const attempts: Attempt[] = [];
@@ -349,10 +365,16 @@ async function runWithFallback<T>(
   let best: { value: T; model: string; score: number } | null = null;
   let lastError: unknown = null;
 
-  for (const model of [PRIMARY_MODEL, FALLBACK_MODEL]) {
+  for (const step of ATTEMPT_PLAN) {
+    if (step.onlyAfterTransient && (best || !isTransient(lastError))) break;
+    if (step.backoffMs) await new Promise((r) => setTimeout(r, step.backoffMs));
+    const model = step.model;
     const t0 = Date.now();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(new Error(`timeout after ${step.timeoutMs}ms`)), step.timeoutMs);
     try {
-      const r = await run(model);
+      const r = await run(model, ctrl.signal);
+      clearTimeout(timer);
       const ms = Date.now() - t0;
       llmMs += ms;
       usage = addUsage(usage, r.usage);
@@ -365,6 +387,7 @@ async function runWithFallback<T>(
       console.warn(JSON.stringify({ event: 'ai_regenerate', model, reason: 'ungrounded_numbers', count: score }));
       if (!best || score < best.score) best = { value: r.value, model, score };
     } catch (error) {
+      clearTimeout(timer);
       const ms = Date.now() - t0;
       llmMs += ms;
       attempts.push({ model, outcome: 'error', ms, status: error instanceof ApiError ? error.status : undefined });
@@ -398,7 +421,8 @@ const OPS_LABEL: Record<RecommendRequest['opsOverhead'], string> = {
 const GROUNDING_RULES = [
   '규칙:',
   '- 측정 수치(TPS, ms, 초, 건, %)는 아래에 주어진 데이터에 있는 값만 그대로 쓴다. 없는 수치를 추정해 만들지 않는다.',
-  '- 설정 키와 값은 반드시 `acks=all`처럼 백틱 코드로 쓴다.',
+  '- 설정 키와 값은 반드시 `acks=all`처럼 백틱 코드로 쓴다. 측정 수치에는 백틱을 쓰지 않는다.',
+  '- 데이터에 없는 개선 효과(예: "지연이 10ms로 줄어든다")를 숫자로 약속하지 않는다. 효과는 말로 설명한다.',
   '- 데이터가 이 판단에 직접 맞지 않으면(예: 측정 TPS가 요구 TPS보다 훨씬 낮음) 그 한계를 tradeOffs나 본문에서 밝힌다.',
 ].join('\n');
 
@@ -528,11 +552,12 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
   let result: RunResult<{ recommendation: Recommendation; grounding: GroundingReport }>;
   try {
     result = await runWithFallback(
-      async (model) => {
+      async (model, signal) => {
         const response = await ai.models.generateContent({
           model,
           contents: recommendPrompt(parsed.data),
           config: {
+            abortSignal: signal,
             systemInstruction: SYSTEM_INSTRUCTION,
             responseMimeType: 'application/json',
             responseJsonSchema: RECOMMENDATION_JSON_SCHEMA,
@@ -617,7 +642,7 @@ function diagnosePrompt(input: DiagnoseRequest): string {
     '',
     '이 수치를 근거로 한국어 Markdown 진단 리포트를 작성해 줘. 구성:',
     '1. **한 줄 요약** (가장 두드러진 브로커와 그 수치를 인용)',
-    '2. **브로커별 병목 진단** (브로커마다 표의 처리량 또는 P99 수치를 그대로 인용하고, 가장 유력한 병목 원인: 배치/fetch, ACK·prefetch, 메모리·MAXLEN, 디스크 fsync, 직렬화, 네트워크 등)',
+    '2. **브로커별 병목 진단** (브로커마다 첫 줄에 표의 처리량과 P99를 "1,788 TPS · 40.9ms"처럼 백틱 없이 그대로 인용하고, 가장 유력한 병목 원인: 배치/fetch, ACK·prefetch, 메모리·MAXLEN, 디스크 fsync, 직렬화, 네트워크 등)',
     '3. **즉시 해볼 튜닝** (설정 키와 값 위주, 브로커별 2~3개)',
     '4. **추가로 측정하면 좋은 지표**',
     '',
@@ -717,11 +742,12 @@ async function handleDiagnose(request: Request, env: AiEnv, ctx: AiContext, ip: 
   let started: RunResult<AsyncGenerator<Chunk>>;
   try {
     // Fallback applies to opening the stream (where 404/429 surface).
-    started = await runWithFallback(async (model) => ({
+    // The timeout only guards opening the stream; once open it is cleared and streaming continues.
+    started = await runWithFallback(async (model, signal) => ({
       value: (await ai.models.generateContentStream({
         model,
         contents: diagnosePrompt(parsed.data),
-        config: { systemInstruction: SYSTEM_INSTRUCTION, temperature: 0.4 },
+        config: { abortSignal: signal, systemInstruction: SYSTEM_INSTRUCTION, temperature: 0.4 },
       })) as AsyncGenerator<Chunk>,
       usage: null,
     }));
