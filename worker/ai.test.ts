@@ -15,40 +15,66 @@ const RECOMMENDATION = {
   recommendedBroker: 'Apache Kafka',
   confidenceScore: 86,
   summary: '고처리량과 순서 보장이 함께 필요해 Kafka가 맞습니다.',
-  reasons: ['파티션 단위 순서 보장', '디스크 로그 기반 내구성'],
+  reasons: ['파티션 단위 순서 보장', '내장 레이스에서 51,958 TPS로 가장 높았습니다.'],
   tradeOffs: ['운영 복잡도'],
+  evidence: [
+    { factId: 'race.kafka.tps', claim: '배치 덕분에 처리량 여유가 큽니다.' },
+    { factId: 'k6.kafka.p95', claim: 'HTTP 인입 기준 p95도 40.9ms로 안정적입니다.' },
+  ],
   suggestedConfig: [
     { key: 'acks', value: 'all' },
-    { key: 'min.insync.replicas', value: '2' },
+    { key: 'min.insync.replicas', value: '2', note: '`linger.ms=5`와 함께 쓰면 좋습니다.' },
   ],
 };
+
+/** Same answer but with a latency number that appears nowhere in the benchmark data. */
+const HALLUCINATED = { ...RECOMMENDATION, summary: 'Kafka는 p99 0.8ms로 가장 빠릅니다.' };
+
+const USAGE = { promptTokenCount: 900, candidatesTokenCount: 210, thoughtsTokenCount: 40, totalTokenCount: 1150 };
+const DIAG_CHUNKS = ['## 한 줄 요약\n', 'RabbitMQ의 p99가 ', '513ms로 가장 큽니다. Kafka는 1,800 TPS입니다.'];
 
 let calls: string[] = [];
 const realFetch = globalThis.fetch;
 
-/** Fake Gemini REST: the primary model 404s so the fallback path is exercised. */
-function mockGemini(body: unknown = RECOMMENDATION) {
+function geminiJson(body: unknown) {
+  return new Response(
+    JSON.stringify({
+      candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(body) }] }, finishReason: 'STOP' }],
+      usageMetadata: USAGE,
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+}
+
+/**
+ * Fake Gemini REST. By default the primary model 404s so the fallback path is exercised;
+ * pass `primary` to make the primary model answer with that body instead.
+ */
+function mockGemini(opts: { primary?: unknown; fallback?: unknown; chunks?: string[] } = {}) {
   calls = [];
+  const fallback = opts.fallback ?? RECOMMENDATION;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input);
     calls.push(url);
-    if (url.includes(PRIMARY_MODEL)) {
+    if (url.includes(PRIMARY_MODEL) && opts.primary === undefined) {
       return new Response(JSON.stringify({ error: { code: 404, message: 'model not found', status: 'NOT_FOUND' } }), {
         status: 404,
         headers: { 'Content-Type': 'application/json' },
       });
     }
     if (url.includes('streamGenerateContent')) {
-      const chunks = ['## 한 줄 요약\n', 'RabbitMQ의 p99가 ', '가장 큽니다.'];
+      const chunks = opts.chunks ?? DIAG_CHUNKS;
       const sse = chunks
-        .map((t) => `data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: t }] } }] })}\r\n\r\n`)
+        .map((t, i) =>
+          `data: ${JSON.stringify({
+            candidates: [{ content: { role: 'model', parts: [{ text: t }] } }],
+            ...(i === chunks.length - 1 ? { usageMetadata: USAGE } : {}),
+          })}\r\n\r\n`,
+        )
         .join('');
       return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
     }
-    return new Response(
-      JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(body) }] }, finishReason: 'STOP' }] }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } },
-    );
+    return geminiJson(url.includes(PRIMARY_MODEL) ? opts.primary : fallback);
   }) as typeof fetch;
 }
 
@@ -60,34 +86,89 @@ function post(path: string, body: unknown, ip: string) {
   });
 }
 
-test('recommend: falls back, validates with Zod, then serves the 2nd identical request from cache', async () => {
+interface RecommendBody {
+  model: string;
+  cached: boolean;
+  recommendation: { recommendedBroker: string; evidence: { factId: string; fact: { value: number; unit: string } }[] };
+  grounding: { status: string; checkedClaims: number; ungrounded: { text: string }[] };
+  telemetry: { cache: string; tokens: { input: number; output: number } | null; attempts: { model: string; outcome: string }[]; fallbackUsed: boolean; latencyMs: number };
+}
+
+test('recommend: falls back, validates with Zod, attaches cited facts, then serves the 2nd identical request from cache', async () => {
   mockGemini();
   const ip = '198.51.100.1';
   const first = await worker.fetch(post('/api/ai/recommend', { expectedTps: 50000, strictOrdering: true, messageLossTolerance: 'none', opsOverhead: 'dedicated' }, ip), env);
   assert.equal(first.status, 200);
-  const a = (await first.json()) as { model: string; cached: boolean; recommendation: { recommendedBroker: string } };
+  const a = (await first.json()) as RecommendBody;
   assert.equal(a.cached, false);
   assert.equal(a.model, FALLBACK_MODEL);
   assert.equal(a.recommendation.recommendedBroker, 'Apache Kafka');
+  // Evidence numbers come from the server's fact table, not from the model.
+  assert.deepEqual(
+    a.recommendation.evidence.map((e) => [e.factId, e.fact.value, e.fact.unit]),
+    [['race.kafka.tps', 51958, 'TPS'], ['k6.kafka.p95', 40.9, 'ms']],
+  );
+  assert.equal(a.grounding.status, 'verified');
+  assert.equal(a.grounding.checkedClaims, 2);
+  assert.equal(a.telemetry.cache, 'MISS');
+  assert.equal(a.telemetry.fallbackUsed, true);
+  assert.deepEqual(a.telemetry.tokens && [a.telemetry.tokens.input, a.telemetry.tokens.output], [900, 210]);
+  assert.deepEqual(a.telemetry.attempts.map((x) => x.outcome), ['error', 'ok']);
+  assert.match(first.headers.get('Server-Timing') ?? '', /total;dur=\d+, llm;dur=\d+/);
   assert.equal(first.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT - 1));
   assert.ok(calls.some((u) => u.includes(PRIMARY_MODEL)) && calls.some((u) => u.includes(FALLBACK_MODEL)));
 
   // Same input with keys in another order → same hash → cache hit, no LLM call, quota untouched.
   calls = [];
   const second = await worker.fetch(post('/api/ai/recommend', { opsOverhead: 'dedicated', messageLossTolerance: 'none', strictOrdering: true, expectedTps: 50000 }, ip), env);
-  const b = (await second.json()) as { cached: boolean; model: string };
+  const b = (await second.json()) as RecommendBody;
   assert.equal(b.cached, true);
   assert.equal(b.model, FALLBACK_MODEL);
+  assert.equal(b.telemetry.cache, 'HIT');
+  assert.equal(b.telemetry.tokens, null);
   assert.equal(calls.length, 0);
   assert.equal(second.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT - 1));
   globalThis.fetch = realFetch;
 });
 
-test('recommend: rejects model output that fails the Zod schema', async () => {
-  mockGemini({ recommendedBroker: 'NATS', confidenceScore: 3 });
+test('recommend: an answer with an ungrounded number is regenerated on the fallback model', async () => {
+  mockGemini({ primary: HALLUCINATED, fallback: RECOMMENDATION });
+  const res = await worker.fetch(post('/api/ai/recommend', { expectedTps: 3000, strictOrdering: true, messageLossTolerance: 'none', opsOverhead: 'dedicated' }, '198.51.100.6'), env);
+  const body = (await res.json()) as RecommendBody;
+  assert.equal(res.status, 200);
+  assert.equal(body.model, FALLBACK_MODEL);
+  assert.equal(body.grounding.status, 'verified');
+  assert.deepEqual(body.telemetry.attempts.map((x) => x.outcome), ['ungrounded', 'ok']);
+  // Quota is charged once per user request, not per regeneration.
+  assert.equal(res.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT - 1));
+  globalThis.fetch = realFetch;
+});
+
+test('recommend: if every model invents numbers, the answer is flagged and not cached', async () => {
+  mockGemini({ primary: HALLUCINATED, fallback: HALLUCINATED });
+  const input = { expectedTps: 4000, strictOrdering: false, messageLossTolerance: 'low', opsOverhead: 'moderate' };
+  const res = await worker.fetch(post('/api/ai/recommend', input, '198.51.100.7'), env);
+  const body = (await res.json()) as RecommendBody;
+  assert.equal(body.grounding.status, 'flagged');
+  assert.deepEqual(body.grounding.ungrounded.map((u) => u.text), ['0.8ms']);
+
+  const again = (await (await worker.fetch(post('/api/ai/recommend', input, '198.51.100.7'), env)).json()) as RecommendBody;
+  assert.equal(again.cached, false);
+  globalThis.fetch = realFetch;
+});
+
+test('recommend: rejects model output that fails the Zod schema (unknown broker, no evidence)', async () => {
+  mockGemini({ fallback: { recommendedBroker: 'NATS', confidenceScore: 3 } });
   const res = await worker.fetch(post('/api/ai/recommend', { expectedTps: 7, strictOrdering: false, messageLossTolerance: 'low', opsOverhead: 'minimal' }, '198.51.100.2'), env);
   assert.equal(res.status, 502);
   assert.ok(res.headers.get('X-RateLimit-Remaining'));
+  globalThis.fetch = realFetch;
+});
+
+test('recommend: rejects evidence that cites a fact id outside the table', async () => {
+  mockGemini({ fallback: { ...RECOMMENDATION, evidence: [{ factId: 'made.up.fact', claim: 'x' }, RECOMMENDATION.evidence[0]] } });
+  const res = await worker.fetch(post('/api/ai/recommend', { expectedTps: 8, strictOrdering: false, messageLossTolerance: 'low', opsOverhead: 'minimal' }, '198.51.100.8'), env);
+  assert.equal(res.status, 502);
   globalThis.fetch = realFetch;
 });
 
@@ -97,29 +178,60 @@ test('recommend: 400 on invalid input', async () => {
   assert.equal(res.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT));
 });
 
-test('diagnose: streams SSE meta/delta/done events', async () => {
+test('diagnose: streams meta/delta/grounding/done, then replays the same numbers from cache', async () => {
   mockGemini();
+  const ip = '198.51.100.4';
   const metric = { throughputTps: 1800, p99LatencyMs: 30, payloadBytes: 256 };
-  const res = await worker.fetch(post('/api/ai/diagnose', { kafka: metric, redisStreams: metric, rabbitmq: { ...metric, p99LatencyMs: 513 } }, '198.51.100.4'), env);
+  const input = { kafka: metric, redisStreams: metric, rabbitmq: { ...metric, p99LatencyMs: 513 } };
+  const res = await worker.fetch(post('/api/ai/diagnose', input, ip), env);
   assert.equal(res.status, 200);
   assert.match(res.headers.get('Content-Type') ?? '', /text\/event-stream/);
   const text = await res.text();
   assert.match(text, /event: meta/);
   assert.match(text, /event: delta\ndata: \{"text":"RabbitMQ의 p99가 "\}/);
-  assert.match(text, /event: done/);
+  assert.match(text, /event: grounding\ndata: \{"status":"verified","checkedClaims":2,"ungrounded":\[\],"citedFacts":2,"totalInputs":3\}/);
+  const done = JSON.parse(/event: done\ndata: (.*)/.exec(text)![1]) as { telemetry: { cache: string; ttftMs: number; tokens: { total: number } } };
+  assert.equal(done.telemetry.cache, 'MISS');
+  assert.equal(done.telemetry.tokens.total, 1150);
+  assert.ok(done.telemetry.ttftMs >= 0);
+
+  calls = [];
+  const hit = await worker.fetch(post('/api/ai/diagnose', input, ip), env);
+  const replay = await hit.text();
+  assert.equal(calls.length, 0);
+  assert.equal(hit.headers.get('X-AI-Cache'), 'HIT');
+  assert.equal(hit.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT - 1));
+  assert.match(replay, /"cached":true/);
+  assert.match(replay, /513ms로 가장 큽니다/);
+  globalThis.fetch = realFetch;
+});
+
+test('diagnose: flags numbers that are not in the submitted metrics', async () => {
+  mockGemini({ chunks: ['Kafka p99는 ', '7.5ms까지 줄일 수 있고 `linger.ms=20` 권장'] });
+  const metric = { throughputTps: 900, p99LatencyMs: 44, payloadBytes: 256 };
+  const res = await worker.fetch(post('/api/ai/diagnose', { kafka: metric, redisStreams: metric, rabbitmq: metric }, '198.51.100.9'), env);
+  const text = await res.text();
+  const g = JSON.parse(/event: grounding\ndata: (.*)/.exec(text)![1]) as { status: string; ungrounded: { text: string }[] };
+  assert.equal(g.status, 'flagged');
+  // The backticked config value is a suggestion, not a measurement, so only 7.5ms is flagged.
+  assert.deepEqual(g.ungrounded.map((u) => u.text), ['7.5ms']);
   globalThis.fetch = realFetch;
 });
 
 test(`daily limit: the ${AI_DAILY_LIMIT + 1}th LLM call from one IP gets 429`, async () => {
   mockGemini();
   const ip = '198.51.100.5';
-  const metric = { throughputTps: 1, p99LatencyMs: 1, payloadBytes: 1 };
+  // Different numbers each time so no request is served from cache.
+  const input = (i: number) => {
+    const metric = { throughputTps: i + 1, p99LatencyMs: 1, payloadBytes: 1 };
+    return { kafka: metric, redisStreams: metric, rabbitmq: metric };
+  };
   for (let i = 0; i < AI_DAILY_LIMIT; i += 1) {
-    const ok = await worker.fetch(post('/api/ai/diagnose', { kafka: metric, redisStreams: metric, rabbitmq: metric }, ip), env);
+    const ok = await worker.fetch(post('/api/ai/diagnose', input(i), ip), env);
     assert.equal(ok.status, 200);
     await ok.text();
   }
-  const blocked = await worker.fetch(post('/api/ai/diagnose', { kafka: metric, redisStreams: metric, rabbitmq: metric }, ip), env);
+  const blocked = await worker.fetch(post('/api/ai/diagnose', input(999), ip), env);
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get('X-RateLimit-Remaining'), '0');
   globalThis.fetch = realFetch;
