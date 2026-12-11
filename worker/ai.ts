@@ -43,6 +43,8 @@ const RECOMMEND_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const DIAGNOSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_ORIGIN = 'https://krr-pulse-ai.internal';
+/** Part of every cache key: bump when prompts or checks change so old answers aren't served. */
+const PROMPT_VERSION = 'p3';
 
 export interface AiEnv {
   GEMINI_API_KEY: string;
@@ -518,7 +520,7 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
     return json(400, { error: 'INVALID_REQUEST', message: '입력값이 올바르지 않습니다.', issues: parsed.error.issues });
   }
 
-  const cacheKey = `recommend/v2/${await sha256Hex(canonicalJson(parsed.data))}`;
+  const cacheKey = `recommend/${PROMPT_VERSION}/${await sha256Hex(canonicalJson(parsed.data))}`;
   const cached = await cacheGet(cacheKey);
   if (cached) {
     // Cache hits don't call the LLM and don't consume the daily quota.
@@ -699,7 +701,7 @@ async function handleDiagnose(request: Request, env: AiEnv, ctx: AiContext, ip: 
   const totalInputs = diagnoseInputs(parsed.data).length;
 
   // Same numbers → replay the stored report over the same SSE protocol, without an LLM call or quota.
-  const cacheKey = `diagnose/v1/${await sha256Hex(canonicalJson(parsed.data))}`;
+  const cacheKey = `diagnose/${PROMPT_VERSION}/${await sha256Hex(canonicalJson(parsed.data))}`;
   const cachedRaw = await cacheGet(cacheKey);
   if (cachedRaw) {
     const quota = await readQuota(ip);
