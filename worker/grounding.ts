@@ -51,9 +51,17 @@ const CLAIM_RE =
 
 const MULTIPLIER: Record<string, number> = { 천: 1_000, 만: 10_000, k: 1_000, K: 1_000 };
 
-/** Removes inline code and fenced code so config values aren't treated as measurements. */
+const BARE_NUMBER = /^\s*[\d.,~\s]+(?:천|만|[kK])?\s*(?:TPS|tps|ms|초|s|%|건)?\s*$/;
+
+/**
+ * Removes code so config values (`acks=all`, `linger.ms=5`) aren't treated as measurements.
+ * A code span that holds only a number (`513.2` ms) is unwrapped instead, so backticks can't be
+ * used to slip a measurement past the check.
+ */
 function stripCode(text: string): string {
-  return text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ');
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`\n]*)`/g, (_, inner: string) => (BARE_NUMBER.test(inner) ? inner : ' '));
 }
 
 export function extractClaims(text: string): NumericClaim[] {
