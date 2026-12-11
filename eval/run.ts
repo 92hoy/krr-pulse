@@ -120,7 +120,7 @@ function gradeRecommend(c: RecommendCase, body: RecommendBody): Checks {
     korean: koreanRatio(r.summary) >= 0.3,
   };
   if (c.expectLimitNote) {
-    checks.limitNote = /실측|측정|벤치마크|부하 테스트/.test(allText) && /범위|한계|초과|넘|검증|부족|차이|못 미|미달|낮/.test(allText);
+    checks.limitNote = /실측|측정|벤치마크|부하 테스트/.test(allText) && /범위|한계|초과|넘|검증|부족|차이|못 미|미치지 못|미달|낮/.test(allText);
   }
   return checks;
 }
