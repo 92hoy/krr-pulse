@@ -17,6 +17,8 @@ const targetIdx = args.indexOf('--target');
 const target = targetIdx >= 0 ? args[targetIdx + 1]?.replace(/\/$/, '') : null;
 const local = args.includes('--local');
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1].split(',') : null;
+// Space out calls so a free-tier Gemini key isn't hit with a burst (requests-per-minute limits).
+const delayMs = args.includes('--delay') ? Number(args[args.indexOf('--delay') + 1]) : target ? 6000 : 0;
 
 if (!target && !local) {
   console.error('Usage: npm run eval:ai -- --target <https://deployed-worker> | --local  [--only R1,D1]');
@@ -169,7 +171,18 @@ async function runCase(f: Fetcher, c: EvalCase): Promise<CaseResult> {
   try {
     if (c.kind === 'recommend') {
       const res = await f('/api/ai/recommend', c.input);
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      if (!res.ok) {
+        // 502 bodies carry telemetry.attempts (which model failed, with what status) — keep it in the log.
+        const text = await res.text();
+        let attempts = '';
+        try {
+          const t = (JSON.parse(text) as { telemetry?: { attempts?: { model: string; outcome: string; status?: number; ms: number }[] } }).telemetry;
+          attempts = (t?.attempts ?? []).map((a) => `${a.model}:${a.outcome}${a.status ? `:${a.status}` : ''}:${a.ms}ms`).join(' → ');
+        } catch {
+          // not JSON
+        }
+        throw new Error(`HTTP ${res.status}${attempts ? ` [${attempts}]` : `: ${text.slice(0, 120)}`}`);
+      }
       const body = (await res.json()) as RecommendBody;
       const checks = gradeRecommend(c, body);
       return {
@@ -241,7 +254,8 @@ function toMarkdown(results: CaseResult[], label: string): string {
 
 const f = await makeFetcher();
 const results: CaseResult[] = [];
-for (const c of CASES.filter((x) => !only || only.includes(x.id))) {
+for (const [i, c] of CASES.filter((x) => !only || only.includes(x.id)).entries()) {
+  if (i > 0 && delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
   const r = await runCase(f, c);
   results.push(r);
   console.log(`${r.pass ? 'PASS' : 'FAIL'} ${r.id} ${r.title} ${JSON.stringify(r.checks)} ${r.error ?? ''}`);
