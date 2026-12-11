@@ -2,6 +2,8 @@ import { Activity, AlertTriangle, Bot, Gauge, Loader2, RotateCcw, Sparkles, Squa
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BrokerLogo } from '../components/icons';
 import { MarkdownLite } from '../components/ai/MarkdownLite';
+import { EvidenceList, GroundingBadge, TelemetryStrip } from '../components/ai/AiInsights';
+import { InfoTip } from '../components/Term';
 import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import {
   AI_DAILY_LIMIT,
@@ -11,6 +13,8 @@ import {
   streamDiagnosis,
   type AiMeta,
   type BrokerMetric,
+  type Grounding,
+  type Telemetry,
   type BrokerName,
   type LossTolerance,
   type OpsOverhead,
@@ -161,9 +165,17 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
           <h2 id="ai-rec-title" className="text-lg font-semibold text-white">
             워크로드 맞춤 브로커 추천기
           </h2>
-          <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
-            조건을 고르면 Gemini가 JSON 스키마로 강제된 형식으로 1개 브로커를 추천합니다. 같은 조건은 24시간 동안 캐시에서 즉시 응답합니다.
-          </p>
+          <div className="mt-0.5 flex items-center gap-1 text-xs leading-relaxed text-slate-400">
+            조건 4가지로 브로커 1개와 실측 근거를 받습니다.
+            <InfoTip label="추천은 이렇게 만들어집니다" width={300}>
+              <ol className="list-decimal space-y-1 pl-4">
+                <li>Gemini가 JSON 스키마로 강제된 형식으로 1개 브로커를 고릅니다.</li>
+                <li>판단 근거로 실측 벤치마크 표의 항목 id를 2개 이상 인용해야 하며, 서버가 Zod로 형식을 검증합니다.</li>
+                <li>답변 속 수치가 데이터에 없으면 다른 모델로 한 번 재생성하고, 그래도 남으면 경고와 함께 보여 줍니다.</li>
+                <li>검증을 통과한 답만 같은 조건 기준 24시간 캐시되어 즉시 응답합니다(분석 횟수 차감 없음).</li>
+              </ol>
+            </InfoTip>
+          </div>
         </div>
       </div>
 
@@ -243,13 +255,22 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
           {!error && !rec && !loading && (
             <div className="flex h-full min-h-48 flex-col items-center justify-center rounded-xl border border-dashed border-line bg-canvas/40 p-6 text-center text-sm text-slate-500">
               <Sparkles className="mb-2 h-5 w-5 text-slate-600" aria-hidden />
-              왼쪽 조건을 고르고 <span className="text-slate-300">AI 추천 받기</span>를 눌러 보세요.
-              <span className="mt-1 text-xs">같은 조건으로 한 번 더 실행하면 ⚡ Cached 배지로 캐시 응답을 확인할 수 있습니다.</span>
+              <p>
+                조건을 고르고 <span className="font-medium text-slate-300">AI 추천 받기</span>를 눌러 보세요.
+              </p>
+              <p className="mt-1 text-xs">같은 조건으로 한 번 더 실행하면 ⚡ Cached 배지로 캐시 응답을 확인할 수 있습니다.</p>
             </div>
           )}
           {loading && !rec && (
-            <div className="flex min-h-48 items-center justify-center rounded-xl border border-line bg-canvas/40 text-sm text-slate-400">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> Gemini가 워크로드를 분석하고 있습니다…
+            <div className="flex min-h-48 flex-col justify-center gap-3 rounded-xl border border-line bg-canvas/40 p-5" role="status">
+              <div className="flex items-center text-sm text-slate-300">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> Gemini가 워크로드를 분석하고, 서버가 근거 수치를 검증하는 중…
+              </div>
+              <div className="space-y-2" aria-hidden>
+                {[80, 95, 60].map((w) => (
+                  <div key={w} className="bar-shimmer h-3 rounded bg-elevated" style={{ width: `${w}%` }} />
+                ))}
+              </div>
             </div>
           )}
           {rec && recId && (
@@ -273,6 +294,8 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
                 </div>
               </div>
               <p className="mt-3 text-sm leading-relaxed text-slate-200">{rec.summary}</p>
+
+              <EvidenceList evidence={rec.evidence} />
 
               <div className="mt-4 grid gap-4 md:grid-cols-2">
                 <div>
@@ -317,6 +340,12 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+
+              {result.telemetry && (
+                <div className="mt-4 border-t border-line pt-3">
+                  <TelemetryStrip telemetry={result.telemetry} grounding={result.grounding} kind="recommend" />
                 </div>
               )}
             </article>
@@ -385,6 +414,8 @@ function DiagnoseSection({ snapshot, onMeta }: { snapshot: BenchmarkSnapshot | n
   const [edited, setEdited] = useState(false);
   const [status, setStatus] = useState<'idle' | 'streaming' | 'done' | 'error'>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [grounding, setGrounding] = useState<Grounding | null>(null);
+  const [telemetry, setTelemetry] = useState<Telemetry | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const typer = useTypewriter();
   const sectionRef = useRef<HTMLElement>(null);
@@ -411,11 +442,13 @@ function DiagnoseSection({ snapshot, onMeta }: { snapshot: BenchmarkSnapshot | n
     abortRef.current = ctrl;
     typer.reset();
     setError(null);
+    setGrounding(null);
+    setTelemetry(null);
     setStatus('streaming');
     const base = snapshot ? snapshotToDiagnoseInput({ ...snapshot, metrics }) : { kafka: metrics.KAFKA, redisStreams: metrics.REDIS_STREAMS, rabbitmq: metrics.RABBITMQ, source: 'k6 실측 기본값' };
     const body = edited ? { ...base, source: `${base.source ?? ''} (사용자 수정)`.slice(0, 200) } : base;
     try {
-      await streamDiagnosis(body, { onMeta, onDelta: typer.push }, ctrl.signal);
+      await streamDiagnosis(body, { onMeta, onDelta: typer.push, onGrounding: setGrounding, onDone: setTelemetry }, ctrl.signal);
       setStatus('done');
     } catch (e) {
       if (ctrl.signal.aborted) {
@@ -522,7 +555,13 @@ function DiagnoseSection({ snapshot, onMeta }: { snapshot: BenchmarkSnapshot | n
             <Square className="h-3.5 w-3.5" aria-hidden /> 중지
           </button>
         )}
-        <span className="text-xs text-slate-500">SSE(text/event-stream)로 생성되는 즉시 표시됩니다.</span>
+        <span className="inline-flex items-center gap-1 text-xs text-slate-500">
+          생성되는 즉시 표시
+          <InfoTip label="스트리밍 · 검증 · 캐시" width={300}>
+            SSE(text/event-stream)로 토큰이 생성되는 즉시 표시합니다. 스트림이 끝나면 서버가 리포트 속 수치를 입력값 · 실측 데이터와 대조한 결과(근거 검증)를 보내고,
+            검증을 통과한 리포트는 같은 수치 기준 24시간 캐시되어 다시 요청해도 분석 횟수를 쓰지 않습니다.
+          </InfoTip>
+        </span>
       </div>
 
       <div className="mt-4" aria-live="polite">
@@ -532,8 +571,17 @@ function DiagnoseSection({ snapshot, onMeta }: { snapshot: BenchmarkSnapshot | n
             {typer.shown ? (
               <MarkdownLite text={typer.shown} streaming={streaming || !typer.done()} />
             ) : (
-              <div className="flex items-center text-sm text-slate-400">
+              <div className="flex items-center text-sm text-slate-400" role="status">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> 진단 리포트를 생성하고 있습니다…
+              </div>
+            )}
+            {(telemetry || grounding) && !streaming && (
+              <div className="mt-4 border-t border-line pt-3">
+                {telemetry ? (
+                  <TelemetryStrip telemetry={telemetry} grounding={grounding} kind="diagnose" />
+                ) : (
+                  grounding && <GroundingBadge grounding={grounding} kind="diagnose" />
+                )}
               </div>
             )}
           </div>
@@ -572,7 +620,19 @@ export function AiAdvisorPage({ snapshot }: { snapshot: BenchmarkSnapshot | null
           eyebrow="AI Architecture Advisor · Gemini"
           eyebrowTone="text-indigo-300"
           title="AI 아키텍처 어드바이저"
-          description="워크로드 조건으로 브로커를 추천받고, 실시간 벤치마크 수치로 병목을 진단받습니다. 응답은 Cloudflare Worker가 Gemini를 호출해 만들며, IP당 하루 15회까지 분석할 수 있습니다."
+          description={
+            <span className="inline-flex flex-wrap items-center gap-1">
+              워크로드 조건으로 브로커를 추천받고, 벤치마크 수치로 병목을 진단받습니다.
+              <InfoTip label="어떻게 동작하나요?" width={320}>
+                <p>브라우저 → Cloudflare Worker → Gemini 순서로 호출하며, API 키는 Worker 시크릿에만 있습니다.</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                  <li>IP당 하루 15회(LLM 호출 기준). 주 모델 실패 시 보조 모델로 자동 재시도</li>
+                  <li>답변 속 수치는 실측 벤치마크 · 입력값과 서버에서 대조(근거 검증)</li>
+                  <li>응답마다 지연 · 토큰 · 캐시 여부 · 모델을 하단에 표시하고 Workers Logs에 기록</li>
+                </ul>
+              </InfoTip>
+            </span>
+          }
         />
         <div className="lg:pt-6">
           <StatusBadges meta={meta} />
