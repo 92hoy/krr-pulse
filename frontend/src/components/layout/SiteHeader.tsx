@@ -32,7 +32,7 @@ function GitHubIcon() {
   );
 }
 
-const sectionFor = (route: AppRoute): SectionId | null => (route === 'ai' ? null : sectionOf(route));
+const sectionFor = (route: AppRoute): SectionId | null => (route === 'ai' || route === 'intro' ? null : sectionOf(route));
 
 /** Top-level header tabs: 실시간 벤치마크 (every existing page) · AI 아키텍처 어드바이저. */
 function AppTabs({ route, running, className = '' }: { route: AppRoute; running: boolean; className?: string }) {
@@ -87,7 +87,7 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
       {/* Thin brand-tinted top edge so the bar reads as its own layer over the page */}
       <div aria-hidden className="h-px bg-gradient-to-r from-kafka/0 via-kafka/40 to-rabbit/0" />
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:h-16 sm:px-6">
-        <a href="#/" className="flex shrink-0 items-center gap-2.5" aria-label="KRR Pulse 홈">
+        <a href="#/" className="flex shrink-0 items-center gap-2.5" aria-label="KRR Pulse 소개 페이지">
           <img src="/favicon.svg" alt="" className="h-8 w-8 rounded-lg ring-1 ring-line sm:h-9 sm:w-9" />
           <div className="leading-tight">
             <div className="text-[15px] font-bold tracking-tight text-white sm:text-base">KRR Pulse</div>
@@ -229,6 +229,7 @@ export function BottomNav({ route, state }: { route: AppRoute; state: ArenaState
 
 export function SiteFooter({ state }: { state: ArenaState }) {
   const links: { hash: string; label: string }[] = [
+    { hash: '#/', label: '포트폴리오 소개' },
     ...LAB_ROUTES.map((r) => ({ hash: r.hash, label: r.label })),
     { hash: '#/code', label: '코드 · 사용법' },
   ];

@@ -12,7 +12,7 @@ const BROKERS: BrokerId[] = ['KAFKA', 'REDIS_STREAMS', 'RABBITMQ'];
 export const openSiteGuide = () => window.dispatchEvent(new Event(OPEN_EVENT));
 
 const MAP: { hash: string; icon: 'overview' | 'lab' | 'code' | 'ai'; title: string; text: string; time: string }[] = [
-  { hash: '#/', icon: 'overview', title: '개요', text: '세 브로커 요약, 장단점, 4문항 추천, k6 실측표', time: '1분' },
+  { hash: '#/overview', icon: 'overview', title: '개요', text: '세 브로커 요약, 장단점, 4문항 추천, k6 실측표', time: '1분' },
   { hash: '#/lab/race', icon: 'lab', title: '실험 4가지', text: '레이스 · 재처리 · 스파이크 · 장애 격리를 버튼 하나로 실행', time: '각 30초' },
   { hash: '#/code', icon: 'code', title: '코드', text: '실험에 쓰인 브로커별 핵심 코드와 실무 상황 예시', time: '2분' },
   { hash: '#/ai', icon: 'ai', title: 'AI 어드바이저', text: '조건으로 브로커 추천, 측정 수치로 병목 진단 (근거 검증 포함)', time: '1분' },
