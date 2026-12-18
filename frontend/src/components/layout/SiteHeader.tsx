@@ -155,7 +155,7 @@ export function SiteHeader({ route, state }: { route: AppRoute; state: ArenaStat
         <AppTabs route={route} running={running.size > 0} />
       </div>
 
-      {section === 'lab' && route !== 'ai' && <LabTabs route={route} running={running} />}
+      {section === 'lab' && route !== 'ai' && route !== 'intro' && <LabTabs route={route} running={running} />}
     </header>
   );
 }
