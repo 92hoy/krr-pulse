@@ -1,8 +1,22 @@
-import { Activity, AlertTriangle, Bot, Gauge, Loader2, RotateCcw, Sparkles, Square, Zap } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  Bot,
+  Gauge,
+  Loader2,
+  MessageSquareText,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Zap,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BrokerLogo } from '../components/icons';
 import { MarkdownLite } from '../components/ai/MarkdownLite';
-import { EvidenceList, GroundingBadge, TelemetryStrip } from '../components/ai/AiInsights';
+import { GroundingBadge, TelemetryStrip } from '../components/ai/AiInsights';
+import { ConsultChatPanel, type ChatEntry } from '../components/ai/ConsultChatPanel';
+import { RecommendationCard } from '../components/ai/RecommendationCard';
 import { InfoTip } from '../components/Term';
 import { AiPipeline } from '../components/ai/AiPipeline';
 import { SectionNav } from '../components/SectionNav';
@@ -12,13 +26,16 @@ import {
   AI_DAILY_LIMIT,
   AiRequestError,
   fetchQuota,
+  requestConsultation,
   requestRecommendation,
   streamDiagnosis,
   type AiMeta,
   type BrokerMetric,
+  type ConsultMessage,
+  type ConsultResult,
+  type EstimatedWorkload,
   type Grounding,
   type Telemetry,
-  type BrokerName,
   type LossTolerance,
   type OpsOverhead,
   type RecommendInput,
@@ -27,12 +44,6 @@ import {
 import { DEFAULT_PAYLOAD_BYTES, snapshotToDiagnoseInput, type BenchmarkSnapshot } from '../lib/benchmarkSnapshot';
 import { BROKERS, type BrokerId } from '../types/brokerArena';
 import { PageIntro } from './ExperimentLayout';
-
-const NAME_TO_ID: Record<BrokerName, BrokerId> = {
-  'Apache Kafka': 'KAFKA',
-  'Redis Streams': 'REDIS_STREAMS',
-  RabbitMQ: 'RABBITMQ',
-};
 
 const EMPTY_META: AiMeta = { cached: null, model: null, remaining: null, limit: AI_DAILY_LIMIT };
 
@@ -51,7 +62,10 @@ function StatusBadges({ meta }: { meta: AiMeta }) {
       </span>
     );
   const remaining = meta.remaining;
+  const pct = remaining !== null && meta.limit > 0 ? Math.max(0, Math.min(100, Math.round((remaining / meta.limit) * 100))) : 100;
+  const exhausted = remaining !== null && remaining <= 0;
   const low = remaining !== null && remaining <= 3;
+
   return (
     <div className="flex flex-wrap items-center gap-1.5" aria-label="AI 응답 상태">
       {cacheBadge}
@@ -61,14 +75,35 @@ function StatusBadges({ meta }: { meta: AiMeta }) {
         <span className="num font-semibold text-slate-100">{meta.model ?? '—'}</span>
       </span>
       <span
-        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${
-          low ? 'border-danger/40 bg-danger/10 text-rose-200' : 'border-line bg-elevated text-slate-300'
+        className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs ${
+          exhausted
+            ? 'border-danger/50 bg-danger/15 text-rose-200'
+            : low
+              ? 'border-warning/40 bg-warning/10 text-amber-100'
+              : 'border-line bg-elevated text-slate-300'
         }`}
       >
-        남은 분석 횟수:
-        <span className="num font-semibold text-slate-100">
-          {remaining ?? '—'}/{meta.limit}
+        <span className="text-slate-400">일일 AI 한도</span>
+        <span className="num font-semibold text-white">
+          {remaining ?? '—'}/{meta.limit}회
         </span>
+        <span className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-canvas/80 sm:inline-block" aria-hidden>
+          <span
+            className={`block h-full rounded-full transition-all ${
+              exhausted ? 'bg-danger' : low ? 'bg-warning' : 'bg-emerald-400'
+            }`}
+            style={{ width: `${pct}%` }}
+          />
+        </span>
+        <InfoTip label="일일 AI 쿼터 안내" width={300}>
+          <p>
+            IP당 하루 최대 <strong className="text-white">{meta.limit}회</strong>까지 LLM을 호출할 수 있으며, 매일 UTC 00:00(한국시간 오전 9시)에 초기화됩니다.
+          </p>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4">
+            <li>조건 추천 · 대화로 상담 · 병목 진단이 한도를 공유합니다.</li>
+            <li>동일 입력 24시간 캐시 응답과 무관한 질문 0토큰 사전 차단은 횟수를 차감하지 않습니다.</li>
+          </ul>
+        </InfoTip>
       </span>
     </div>
   );
@@ -134,172 +169,322 @@ const TPS_PRESETS = [500, 5_000, 50_000, 500_000];
 
 // ───────────────────────────── Section A: recommender ─────────────────────────────
 
-function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
+type RecommenderMode = 'form' | 'chat';
+
+function newMsgId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+}
+
+function RecommenderSection({ meta, onMeta }: { meta: AiMeta; onMeta: (m: AiMeta) => void }) {
+  const [mode, setMode] = useState<RecommenderMode>('form');
+
+  // Form mode state
   const [input, setInput] = useState<RecommendInput>({
     expectedTps: 5_000,
     strictOrdering: true,
     messageLossTolerance: 'none',
     opsOverhead: 'moderate',
   });
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<RecommendResult | null>(null);
-  const resultRef = useRef<HTMLDivElement>(null);
+  const [formLoading, setFormLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formResult, setFormResult] = useState<RecommendResult | null>(null);
 
-  const run = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const { result: r, meta } = await requestRecommendation(input);
-      setResult(r);
-      onMeta(meta);
-      // Stacked layout (mobile/tablet): the answer renders below the form, so bring it into view.
-      if (window.matchMedia('(max-width: 1023px)').matches) {
-        requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-      }
-    } catch (e) {
-      if (e instanceof AiRequestError && e.remaining !== null) onMeta({ ...EMPTY_META, remaining: e.remaining });
-      setError(e instanceof Error ? e.message : '알 수 없는 오류가 발생했습니다.');
-    } finally {
-      setLoading(false);
+  // Chat mode state
+  const [chatEntries, setChatEntries] = useState<ChatEntry[]>([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [consultResult, setConsultResult] = useState<ConsultResult | null>(null);
+
+  const resultRef = useRef<HTMLDivElement>(null);
+  const quotaExhausted = meta.remaining !== null && meta.remaining <= 0;
+  const remaining = meta.remaining;
+
+  const scrollResultIfNarrow = () => {
+    if (window.matchMedia('(max-width: 1023px)').matches) {
+      requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
   };
 
-  const rec = result?.recommendation;
-  const recId = rec ? NAME_TO_ID[rec.recommendedBroker] : null;
+  const runForm = async () => {
+    setFormLoading(true);
+    setFormError(null);
+    try {
+      const { result: r, meta: nextMeta } = await requestRecommendation(input);
+      setFormResult(r);
+      onMeta(nextMeta);
+      scrollResultIfNarrow();
+    } catch (e) {
+      if (e instanceof AiRequestError && e.remaining !== null) onMeta({ ...EMPTY_META, remaining: e.remaining });
+      setFormError(e instanceof Error ? e.message : '알 수 없는 오류가 발생했습니다.');
+    } finally {
+      setFormLoading(false);
+    }
+  };
+
+  const sendConsult = async (text: string, forceRecommend = false) => {
+    const trimmed = text.trim();
+    if (!trimmed || chatLoading) return;
+    const prevEntries = chatEntries;
+    const userEntry: ChatEntry = { id: newMsgId(), role: 'user', content: trimmed };
+    const nextEntries = [...prevEntries, userEntry];
+    const apiMessages: ConsultMessage[] = nextEntries.map((e) => ({ role: e.role, content: e.content }));
+
+    setChatEntries(nextEntries);
+    setChatError(null);
+    setChatLoading(true);
+
+    try {
+      const { result: r, meta: nextMeta } = await requestConsultation(apiMessages, { forceRecommend });
+      onMeta(nextMeta);
+      const assistantEntry: ChatEntry = {
+        id: newMsgId(),
+        role: 'assistant',
+        content: r.reply,
+        status: r.status,
+        blockedByGuard: r.blockedByGuard,
+        followUpQuestions: r.followUpQuestions,
+        quickReplies: r.quickReplies,
+      };
+      setChatEntries([...nextEntries, assistantEntry]);
+      if (r.status === 'recommend' && r.recommendation) {
+        setConsultResult(r);
+        scrollResultIfNarrow();
+      }
+    } catch (e) {
+      if (e instanceof AiRequestError && e.remaining !== null) onMeta({ ...EMPTY_META, remaining: e.remaining });
+      setChatEntries(prevEntries);
+      setChatError(e instanceof Error ? e.message : '상담 요청 중 오류가 발생했습니다.');
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const resetChat = () => {
+    setChatEntries([]);
+    setChatError(null);
+    setConsultResult(null);
+  };
+
+  const applyWorkloadToForm = (w: EstimatedWorkload) => {
+    setInput({
+      expectedTps: w.expectedTps,
+      strictOrdering: w.strictOrdering,
+      messageLossTolerance: w.messageLossTolerance,
+      opsOverhead: w.opsOverhead,
+    });
+    setMode('form');
+  };
+
+  const activeLoading = mode === 'form' ? formLoading : chatLoading;
+  const activeRec = mode === 'form' ? formResult?.recommendation : consultResult?.recommendation;
+  const activeGrounding = mode === 'form' ? formResult?.grounding : consultResult?.grounding;
+  const activeTelemetry = mode === 'form' ? formResult?.telemetry : consultResult?.telemetry;
+  const activeWorkload = mode === 'chat' ? consultResult?.estimatedWorkload : null;
 
   return (
     <section id="ai-rec" className="card scroll-mt-32 p-5 sm:p-6" aria-labelledby="ai-rec-title">
-      <div className="flex items-start gap-2.5">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-elevated text-indigo-300">
-          <Sparkles className="h-4 w-4" aria-hidden />
-        </span>
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Section A</div>
-          <h2 id="ai-rec-title" className="text-lg font-semibold text-white">
-            워크로드 맞춤 브로커 추천기
-          </h2>
-          <div className="mt-0.5 flex items-center gap-1 text-xs leading-relaxed text-slate-400">
-            조건 4가지로 브로커 1개와 실측 근거를 받습니다.
-            <InfoTip label="추천은 이렇게 만들어집니다" width={300}>
-              <ol className="list-decimal space-y-1 pl-4">
-                <li>Gemini가 JSON 스키마로 강제된 형식으로 1개 브로커를 고릅니다.</li>
-                <li>판단 근거로 실측 벤치마크 표의 항목 id를 2개 이상 인용해야 하며, 서버가 Zod로 형식을 검증합니다.</li>
-                <li>답변 속 수치가 데이터에 없으면 다른 모델로 한 번 재생성하고, 그래도 남으면 경고와 함께 보여 줍니다.</li>
-                <li>검증을 통과한 답만 같은 조건 기준 24시간 캐시되어 즉시 응답합니다(분석 횟수 차감 없음).</li>
-              </ol>
-            </InfoTip>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex items-start gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-elevated text-indigo-300">
+            <Sparkles className="h-4 w-4" aria-hidden />
+          </span>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Section A</div>
+            <h2 id="ai-rec-title" className="text-lg font-semibold text-white">
+              워크로드 맞춤 브로커 추천기
+            </h2>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs leading-relaxed text-slate-400">
+              {mode === 'form'
+                ? '조건 4가지로 브로커 1개와 실측 근거를 받습니다.'
+                : '서비스 규모를 자연어로 말하면 조건을 추정해 브로커를 추천합니다.'}
+              <InfoTip label="추천은 이렇게 만들어집니다" width={300}>
+                <ol className="list-decimal space-y-1 pl-4">
+                  <li>Gemini가 JSON 스키마로 강제된 형식으로 1개 브로커를 고릅니다.</li>
+                  <li>판단 근거로 실측 벤치마크 표의 항목 id를 2개 이상 인용해야 하며, 서버가 Zod로 형식을 검증합니다.</li>
+                  <li>답변 속 수치가 데이터에 없으면 다른 모델로 한 번 재생성하고, 그래도 남으면 경고와 함께 보여 줍니다.</li>
+                  <li>대화 모드에서는 무관한 질문을 0토큰으로 사전 차단하며, 검증을 통과한 답만 24시간 캐시됩니다.</li>
+                </ol>
+              </InfoTip>
+            </div>
           </div>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="브로커 추천 입력 방식"
+          className="inline-grid grid-cols-2 gap-1 self-start rounded-xl border border-line bg-canvas/70 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'form'}
+            onClick={() => setMode('form')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              mode === 'form' ? 'bg-elevated text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+            조건 직접 입력
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'chat'}
+            onClick={() => setMode('chat')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              mode === 'chat' ? 'bg-elevated text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <MessageSquareText className="h-3.5 w-3.5 text-indigo-300" aria-hidden />
+            대화로 상담 (AI)
+            <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] leading-none text-indigo-200">
+              입문
+            </span>
+          </button>
         </div>
       </div>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-5">
         <div className="flex flex-col gap-4 lg:col-span-2">
-          <div>
-            <div className="flex items-center gap-1">
-              <label htmlFor="ai-tps" className="text-xs font-medium text-slate-400">
-                예상 TPS (초당 메시지)
-              </label>
-              <InfoTip label="예상 TPS">
-                피크 시간에 1초 동안 들어올 메시지 수입니다. 수만 TPS 이상이면 파티션으로 수평 확장하는 Kafka 쪽으로, 수백~수천 TPS면 운영이 가벼운
-                RabbitMQ · Redis Streams도 후보가 됩니다. 실측 범위(최대 약 5만 TPS)를 넘으면 AI가 그 한계를 함께 알려 줍니다.
-              </InfoTip>
-            </div>
-            <input
-              id="ai-tps"
-              type="number"
-              min={1}
-              max={10_000_000}
-              inputMode="numeric"
-              value={input.expectedTps}
-              onChange={(e) => setInput((s) => ({ ...s, expectedTps: Math.max(1, Math.min(10_000_000, Math.round(Number(e.target.value) || 1))) }))}
-              className="num mt-2 w-full rounded-lg border border-line bg-canvas/70 px-3 py-2 text-sm text-white outline-none focus:border-line-focus"
-            />
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {TPS_PRESETS.map((p) => (
+          {mode === 'form' ? (
+            <>
+              <div>
+                <div className="flex items-center gap-1">
+                  <label htmlFor="ai-tps" className="text-xs font-medium text-slate-400">
+                    예상 TPS (초당 메시지)
+                  </label>
+                  <InfoTip label="예상 TPS">
+                    피크 시간에 1초 동안 들어올 메시지 수입니다. 수만 TPS 이상이면 파티션으로 수평 확장하는 Kafka 쪽으로, 수백~수천 TPS면 운영이 가벼운
+                    RabbitMQ · Redis Streams도 후보가 됩니다. 실측 범위(최대 약 5만 TPS)를 넘으면 AI가 그 한계를 함께 알려 줍니다.
+                  </InfoTip>
+                </div>
+                <input
+                  id="ai-tps"
+                  type="number"
+                  min={1}
+                  max={10_000_000}
+                  inputMode="numeric"
+                  value={input.expectedTps}
+                  onChange={(e) => setInput((s) => ({ ...s, expectedTps: Math.max(1, Math.min(10_000_000, Math.round(Number(e.target.value) || 1))) }))}
+                  className="num mt-2 w-full rounded-lg border border-line bg-canvas/70 px-3 py-2 text-sm text-white outline-none focus:border-line-focus"
+                />
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {TPS_PRESETS.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setInput((s) => ({ ...s, expectedTps: p }))}
+                      className={`num rounded-md border px-2 py-0.5 text-[11px] transition ${
+                        input.expectedTps === p ? 'border-line-focus bg-elevated text-white' : 'border-line text-slate-500 hover:text-slate-200'
+                      }`}
+                    >
+                      {p.toLocaleString('ko-KR')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <Segmented<boolean>
+                label="엄격한 순서 보장"
+                info={
+                  <>
+                    같은 키(예: 주문 번호)의 메시지를 보낸 순서대로 처리해야 하는지입니다. 필요하면 파티션 단위 순서를 보장하는 Kafka가 유리하고, RabbitMQ는
+                    단일 컨슈머(Single Active Consumer)처럼 처리량을 줄이는 구성이 필요합니다.
+                  </>
+                }
+                value={input.strictOrdering}
+                onChange={(v) => setInput((s) => ({ ...s, strictOrdering: v }))}
+                options={[
+                  { value: true, label: '필요', hint: '키 단위 순서' },
+                  { value: false, label: '불필요', hint: '순서 무관' },
+                ]}
+              />
+              <Segmented<LossTolerance>
+                label="메시지 유실 허용치"
+                info={
+                  <>
+                    장애가 나도 메시지를 하나도 잃으면 안 되는지입니다. &lsquo;불가&rsquo;면 복제와 디스크 기록(Kafka <code className="num">acks=all</code>, RabbitMQ
+                    quorum 큐)을 권하고, &lsquo;허용&rsquo;이면 최신 값이 중요한 시세 · 로그처럼 인메모리 Redis Streams가 후보가 됩니다.
+                  </>
+                }
+                value={input.messageLossTolerance}
+                onChange={(v) => setInput((s) => ({ ...s, messageLossTolerance: v }))}
+                options={[
+                  { value: 'none', label: '불가', hint: '결제·주문' },
+                  { value: 'low', label: '극소', hint: '드물게 허용' },
+                  { value: 'tolerable', label: '허용', hint: '로그·시세' },
+                ]}
+              />
+              <Segmented<OpsOverhead>
+                label="운영 여력"
+                info={
+                  <>
+                    브로커를 직접 운영 · 튜닝할 사람이 있는지입니다. 여력이 적으면 구성이 단순한 RabbitMQ나 이미 쓰는 Redis를, 전담 팀이 있으면 클러스터 · 파티션 관리가
+                    필요한 Kafka도 부담 없이 고를 수 있습니다.
+                  </>
+                }
+                value={input.opsOverhead}
+                onChange={(v) => setInput((s) => ({ ...s, opsOverhead: v }))}
+                options={[
+                  { value: 'minimal', label: '최소', hint: '매니지드 선호' },
+                  { value: 'moderate', label: '보통', hint: '일반 운영' },
+                  { value: 'dedicated', label: '전담팀', hint: '플랫폼 팀' },
+                ]}
+              />
+              <div className="space-y-1.5">
                 <button
-                  key={p}
                   type="button"
-                  onClick={() => setInput((s) => ({ ...s, expectedTps: p }))}
-                  className={`num rounded-md border px-2 py-0.5 text-[11px] transition ${
-                    input.expectedTps === p ? 'border-line-focus bg-elevated text-white' : 'border-line text-slate-500 hover:text-slate-200'
-                  }`}
+                  onClick={runForm}
+                  disabled={formLoading || quotaExhausted}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-kafka via-redis to-rabbit px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_30px_-10px_rgb(99_102_241/0.7)] transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {p.toLocaleString('ko-KR')}
+                  {formLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
+                  {formLoading ? '분석 중…' : 'AI 추천 받기'}
                 </button>
-              ))}
-            </div>
-          </div>
-          <Segmented<boolean>
-            label="엄격한 순서 보장"
-            info={
-              <>
-                같은 키(예: 주문 번호)의 메시지를 보낸 순서대로 처리해야 하는지입니다. 필요하면 파티션 단위 순서를 보장하는 Kafka가 유리하고, RabbitMQ는
-                단일 컨슈머(Single Active Consumer)처럼 처리량을 줄이는 구성이 필요합니다.
-              </>
-            }
-            value={input.strictOrdering}
-            onChange={(v) => setInput((s) => ({ ...s, strictOrdering: v }))}
-            options={[
-              { value: true, label: '필요', hint: '키 단위 순서' },
-              { value: false, label: '불필요', hint: '순서 무관' },
-            ]}
-          />
-          <Segmented<LossTolerance>
-            label="메시지 유실 허용치"
-            info={
-              <>
-                장애가 나도 메시지를 하나도 잃으면 안 되는지입니다. &lsquo;불가&rsquo;면 복제와 디스크 기록(Kafka <code className="num">acks=all</code>, RabbitMQ
-                quorum 큐)을 권하고, &lsquo;허용&rsquo;이면 최신 값이 중요한 시세 · 로그처럼 인메모리 Redis Streams가 후보가 됩니다.
-              </>
-            }
-            value={input.messageLossTolerance}
-            onChange={(v) => setInput((s) => ({ ...s, messageLossTolerance: v }))}
-            options={[
-              { value: 'none', label: '불가', hint: '결제·주문' },
-              { value: 'low', label: '극소', hint: '드물게 허용' },
-              { value: 'tolerable', label: '허용', hint: '로그·시세' },
-            ]}
-          />
-          <Segmented<OpsOverhead>
-            label="운영 여력"
-            info={
-              <>
-                브로커를 직접 운영 · 튜닝할 사람이 있는지입니다. 여력이 적으면 구성이 단순한 RabbitMQ나 이미 쓰는 Redis를, 전담 팀이 있으면 클러스터 · 파티션 관리가
-                필요한 Kafka도 부담 없이 고를 수 있습니다.
-              </>
-            }
-            value={input.opsOverhead}
-            onChange={(v) => setInput((s) => ({ ...s, opsOverhead: v }))}
-            options={[
-              { value: 'minimal', label: '최소', hint: '매니지드 선호' },
-              { value: 'moderate', label: '보통', hint: '일반 운영' },
-              { value: 'dedicated', label: '전담팀', hint: '플랫폼 팀' },
-            ]}
-          />
-          <button
-            type="button"
-            onClick={run}
-            disabled={loading}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-kafka via-redis to-rabbit px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_30px_-10px_rgb(99_102_241/0.7)] transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
-            {loading ? '분석 중…' : 'AI 추천 받기'}
-          </button>
+                <div className="flex items-center justify-between px-1 text-[11px] text-slate-500">
+                  <span>동일 조건 재요청 시 캐시(미차감)</span>
+                  <span className={`num font-medium ${quotaExhausted ? 'text-rose-300' : 'text-slate-400'}`}>
+                    남은 한도 {remaining ?? meta.limit}/{meta.limit}회
+                  </span>
+                </div>
+              </div>
+            </>
+          ) : (
+            <ConsultChatPanel
+              entries={chatEntries}
+              loading={chatLoading}
+              error={chatError}
+              meta={meta}
+              onSend={(t) => void sendConsult(t)}
+              onForceRecommend={() => void sendConsult('현재까지 설명한 정보로 바로 추천해 주세요.', true)}
+              onReset={resetChat}
+            />
+          )}
         </div>
 
         <div ref={resultRef} className="scroll-mt-28 lg:col-span-3" aria-live="polite">
-          {error && <ErrorNote>{error}</ErrorNote>}
-          {!error && !rec && !loading && (
+          {mode === 'form' && formError && <ErrorNote>{formError}</ErrorNote>}
+          {!activeRec && !activeLoading && !(mode === 'form' && formError) && (
             <div className="flex h-full min-h-48 flex-col items-center justify-center rounded-xl border border-dashed border-line bg-canvas/40 p-6 text-center text-sm text-slate-500">
-              <Sparkles className="mb-2 h-5 w-5 text-slate-600" aria-hidden />
-              <p>
-                조건을 고르고 <span className="font-medium text-slate-300">AI 추천 받기</span>를 눌러 보세요.
-              </p>
-              <p className="mt-1 text-xs">같은 조건으로 한 번 더 실행하면 ⚡ Cached 배지로 캐시 응답을 확인할 수 있습니다.</p>
+              {mode === 'form' ? (
+                <>
+                  <Sparkles className="mb-2 h-5 w-5 text-slate-600" aria-hidden />
+                  <p>
+                    조건을 고르고 <span className="font-medium text-slate-300">AI 추천 받기</span>를 눌러 보세요.
+                  </p>
+                  <p className="mt-1 text-xs">TPS나 유실 기준이 낯설다면 위에서 &lsquo;대화로 상담 (AI)&rsquo;을 눌러 시작할 수도 있습니다.</p>
+                </>
+              ) : (
+                <>
+                  <MessageSquareText className="mb-2 h-5 w-5 text-slate-600" aria-hidden />
+                  <p>
+                    왼쪽에서 <span className="font-medium text-slate-300">대표 시나리오 예시</span>를 누르거나 서비스 상황을 입력해 보세요.
+                  </p>
+                  <p className="mt-1 text-xs">상담이 충분히 모이면 오른쪽에 브로커 추천 결과와 실측 근거 카드가 채워집니다.</p>
+                </>
+              )}
             </div>
           )}
-          {loading && !rec && (
+          {activeLoading && !activeRec && (
             <div className="flex min-h-48 flex-col justify-center gap-3 rounded-xl border border-line bg-canvas/40 p-5" role="status">
               <div className="flex items-center text-sm text-slate-300">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> Gemini가 워크로드를 분석하고, 서버가 근거 수치를 검증하는 중…
@@ -311,82 +496,15 @@ function RecommenderSection({ onMeta }: { onMeta: (m: AiMeta) => void }) {
               </div>
             </div>
           )}
-          {rec && recId && (
-            <article className={`animate-feed-in rounded-xl border ${BROKER_TONE[recId].border} bg-canvas/60 p-4 sm:p-5 ${loading ? 'opacity-60' : ''}`}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className={`flex h-11 w-11 items-center justify-center rounded-xl border ${BROKER_TONE[recId].border} ${BROKER_TONE[recId].soft}`}>
-                    <BrokerLogo broker={recId} className="h-6 w-6" />
-                  </span>
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">추천 브로커</div>
-                    <div className={`text-xl font-bold ${BROKER_TONE[recId].text}`}>{rec.recommendedBroker}</div>
-                  </div>
-                </div>
-                <div className="w-full sm:w-auto sm:min-w-32 sm:text-right">
-                  <div className="text-[11px] text-slate-500">신뢰도</div>
-                  <div className="num text-lg font-bold text-white">{Math.round(rec.confidenceScore)}%</div>
-                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-elevated">
-                    <div className={`h-full rounded-full ${BROKER_TONE[recId].bar}`} style={{ width: `${Math.max(0, Math.min(100, rec.confidenceScore))}%` }} />
-                  </div>
-                </div>
-              </div>
-              <p className="mt-3 text-sm leading-relaxed text-slate-200">{rec.summary}</p>
-
-              <EvidenceList evidence={rec.evidence} />
-
-              <div className="mt-4 grid gap-4 md:grid-cols-2">
-                <div>
-                  <h3 className="text-xs font-semibold text-slate-400">선택 근거</h3>
-                  <ul className="mt-2 space-y-1.5 text-sm text-slate-300">
-                    {rec.reasons.map((r, i) => (
-                      <li key={i} className="flex gap-2">
-                        <span className="mt-0.5 text-success" aria-hidden>✓</span>
-                        <span>{r}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div>
-                  <h3 className="text-xs font-semibold text-slate-400">트레이드오프</h3>
-                  <ul className="mt-2 space-y-1.5 text-sm text-slate-300">
-                    {rec.tradeOffs.map((r, i) => (
-                      <li key={i} className="flex gap-2">
-                        <span className="mt-0.5 text-warning" aria-hidden>△</span>
-                        <span>{r}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-
-              {rec.suggestedConfig.length > 0 && (
-                <div className="mt-4">
-                  <h3 className="text-xs font-semibold text-slate-400">권장 초기 설정</h3>
-                  <div className="mt-2 overflow-hidden rounded-lg border border-line">
-                    <table className="w-full text-left text-xs">
-                      <tbody>
-                        {rec.suggestedConfig.map((c, i) => (
-                          <tr key={i} className="border-t border-line first:border-t-0">
-                            <td className="num w-2/5 bg-elevated/50 px-3 py-2 align-top text-indigo-200">{c.key}</td>
-                            <td className="px-3 py-2 align-top">
-                              <span className="num font-semibold text-white">{c.value}</span>
-                              {c.note && <span className="mt-0.5 block text-slate-500">{c.note}</span>}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {result.telemetry && (
-                <div className="mt-4 border-t border-line pt-3">
-                  <TelemetryStrip telemetry={result.telemetry} grounding={result.grounding} kind="recommend" />
-                </div>
-              )}
-            </article>
+          {activeRec && (
+            <RecommendationCard
+              recommendation={activeRec}
+              loading={activeLoading}
+              grounding={activeGrounding}
+              telemetry={activeTelemetry}
+              estimatedWorkload={activeWorkload}
+              onApplyToForm={mode === 'chat' ? applyWorkloadToForm : undefined}
+            />
           )}
         </div>
       </div>
@@ -691,7 +809,7 @@ export function AiAdvisorPage({ snapshot }: { snapshot: BenchmarkSnapshot | null
         ]}
       />
 
-      <RecommenderSection onMeta={onMeta} />
+      <RecommenderSection meta={meta} onMeta={onMeta} />
       <DiagnoseSection snapshot={snapshot} onMeta={onMeta} />
 
       <section id="ai-how" className="card scroll-mt-32 p-5 sm:p-6" aria-labelledby="ai-how-title">

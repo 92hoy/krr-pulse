@@ -57,10 +57,10 @@ test('WAF-01: blocks disallowed HTTP methods', () => {
 });
 
 test('WAF-01: allows POST only on the AI advisor endpoints', () => {
-  for (const path of ['/api/ai/recommend', '/api/ai/diagnose']) {
+  for (const path of ['/api/ai/recommend', '/api/ai/consult', '/api/ai/diagnose']) {
     assert.equal(evaluateWaf(makeRequest(path, { method: 'POST' })).blocked, false, `expected POST ${path} to pass`);
   }
-  for (const path of ['/api/ai/quota', '/api/ai/recommend/x', '/api/health']) {
+  for (const path of ['/api/ai/quota', '/api/ai/recommend/x', '/api/ai/consult/x', '/api/health']) {
     const decision = evaluateWaf(makeRequest(path, { method: 'POST' }));
     assert.equal(decision.blocked, true, `expected POST ${path} to be blocked`);
     assert.equal(decision.ruleId, 'WAF-01-METHOD');

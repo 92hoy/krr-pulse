@@ -2,6 +2,7 @@
  * AI Architecture Advisor endpoints (Gemini via @google/genai).
  *
  *   POST /api/ai/recommend  → workload → one broker (JSON schema + Zod, cites benchmark facts, cached 24h)
+ *   POST /api/ai/consult    → multi-turn chat → off_topic / need_info / recommend (0-token precheck + JSON schema + grounding, cached 24h)
  *   POST /api/ai/diagnose   → benchmark numbers → bottleneck report (SSE stream, grounding-checked, cached 24h)
  *   GET  /api/ai/quota      → remaining daily analyses for this client IP
  *
@@ -18,6 +19,13 @@
 import { ApiError, GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { BENCHMARK_FACTS, FACT_BY_ID, factsForPrompt, type BenchmarkFact } from '../shared/benchmarkFacts.ts';
+import {
+  extractUserAllowedNumbers,
+  MAX_CONSULT_MESSAGE_CHARS,
+  MAX_CONSULT_USER_TURNS,
+  precheckConsultMessages,
+  type ConsultMessage,
+} from './consultGuard.ts';
 import { buildAllowed, checkGrounding, countCitations, factNumbers, type AllowedNumber, type GroundingReport } from './grounding.ts';
 import {
   addUsage,
@@ -45,6 +53,7 @@ const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_ORIGIN = 'https://krr-pulse-ai.internal';
 /** Part of every cache key: bump when prompts or checks change so old answers aren't served. */
 const PROMPT_VERSION = 'p5';
+const CONSULT_PROMPT_VERSION = 'c1';
 
 export interface AiEnv {
   GEMINI_API_KEY: string;
@@ -150,6 +159,98 @@ const DiagnoseRequestSchema = z.object({
   source: z.string().max(200).optional(),
 });
 export type DiagnoseRequest = z.infer<typeof DiagnoseRequestSchema>;
+
+const ConsultMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().trim().min(1).max(MAX_CONSULT_MESSAGE_CHARS),
+});
+
+const ConsultRequestSchema = z
+  .object({
+    messages: z
+      .array(ConsultMessageSchema)
+      .min(1)
+      .max(MAX_CONSULT_USER_TURNS * 2),
+    forceRecommend: z.boolean().optional(),
+  })
+  .refine((v) => v.messages[v.messages.length - 1]?.role === 'user', {
+    message: '마지막 메시지는 사용자 질문이어야 합니다.',
+  })
+  .refine((v) => v.messages.filter((m) => m.role === 'user').length <= MAX_CONSULT_USER_TURNS, {
+    message: `한 상담은 최대 ${MAX_CONSULT_USER_TURNS}턴까지 진행할 수 있습니다. 새 상담을 시작해 주세요.`,
+  });
+export type ConsultRequest = z.infer<typeof ConsultRequestSchema>;
+
+const EstimatedWorkloadSchema = z.object({
+  expectedTps: z.number().int().min(1).max(10_000_000),
+  strictOrdering: z.boolean(),
+  messageLossTolerance: z.enum(['none', 'low', 'tolerable']),
+  opsOverhead: z.enum(['minimal', 'moderate', 'dedicated']),
+  assumptions: z.string().min(1),
+});
+export type EstimatedWorkload = z.infer<typeof EstimatedWorkloadSchema>;
+
+const ConsultModelOutputSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('off_topic'),
+    reply: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal('need_info'),
+    reply: z.string().min(1),
+    followUpQuestions: z.array(z.string().min(1)).min(1).max(3),
+    quickReplies: z.array(z.string().min(1)).min(2).max(4),
+  }),
+  z.object({
+    status: z.literal('recommend'),
+    reply: z.string().min(1),
+    estimatedWorkload: EstimatedWorkloadSchema,
+    recommendation: RecommendationSchema,
+  }),
+]);
+
+/** Flat JSON Schema for Gemini (avoids `oneOf` compatibility quirks). */
+const CONSULT_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    status: {
+      type: 'string',
+      enum: ['off_topic', 'need_info', 'recommend'],
+      description: 'off_topic if unrelated to message brokers/async queues; need_info if critical workload info is missing; recommend when ready',
+    },
+    reply: {
+      type: 'string',
+      description: 'Concise Korean conversational response to the user',
+    },
+    followUpQuestions: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Required when status is need_info: 1-2 short follow-up questions in Korean',
+    },
+    quickReplies: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Required when status is need_info: 2-4 clickable Korean quick-reply options',
+    },
+    estimatedWorkload: {
+      type: 'object',
+      description: 'Required when status is recommend',
+      properties: {
+        expectedTps: { type: 'integer', minimum: 1, maximum: 10_000_000 },
+        strictOrdering: { type: 'boolean' },
+        messageLossTolerance: { type: 'string', enum: ['none', 'low', 'tolerable'] },
+        opsOverhead: { type: 'string', enum: ['minimal', 'moderate', 'dedicated'] },
+        assumptions: {
+          type: 'string',
+          description: 'One concise Korean sentence explaining how scale/users were translated into TPS and constraints',
+        },
+      },
+      required: ['expectedTps', 'strictOrdering', 'messageLossTolerance', 'opsOverhead', 'assumptions'],
+    },
+    recommendation: RECOMMENDATION_JSON_SCHEMA,
+  },
+  required: ['status', 'reply'],
+} as const;
 
 // ───────────────────────────── Small helpers ─────────────────────────────
 
@@ -456,6 +557,66 @@ function recommendPrompt(input: RecommendRequest): string {
   ].join('\n');
 }
 
+function consultPrompt(input: ConsultRequest): string {
+  const userTurns = input.messages.filter((m) => m.role === 'user').length;
+  const mustRecommend = Boolean(input.forceRecommend) || userTurns >= 3;
+  const history = input.messages
+    .map((m) => `${m.role === 'user' ? '사용자' : '어드바이저'}: ${m.content}`)
+    .join('\n');
+
+  return [
+    '아래 사용자와의 대화를 읽고 Apache Kafka, Redis Streams, RabbitMQ 중 어떤 메시지 브로커가 맞는지 상담 응답 JSON을 작성해 줘.',
+    '',
+    '대화 내역:',
+    history,
+    '',
+    '응답 status 3가지 분기 규칙:',
+    '1. status = "off_topic": 질문이 메시지 브로커, 비동기 작업 큐, 이벤트 스트리밍, 백엔드 트래픽·장애 처리 아키텍처와 무관한 일상/잡담/타 분야 질문이면 선택한다. reply에 "이 상담은 메시지 브로커·비동기 큐 아키텍처 추천 전용입니다." 취지의 정중한 1문장 거절만 적고 나머지 필드는 생략한다.',
+    `2. status = "need_info": ${
+      mustRecommend
+        ? '사용자가 바로 추천을 요청했거나 대화가 충분히 진행되었으므로 이번 턴에서는 need_info를 선택하지 말고 반드시 recommend로 답하라.'
+        : '서비스 형태와 규모·트래픽·신뢰성/운영 여력 중 핵심 정보가 2가지 이상 빠져 판단 근거가 부족할 때만 선택한다. 이미 대략적인 서비스와 규모가 주어졌으면 바로 recommend로 답한다.'
+    }`,
+    '   - need_info일 때 reply에는 왜 추가 확인이 필요한지 1문장으로 쓰고, followUpQuestions에 핵심 질문 1~2개, quickReplies에 클릭만으로 답할 수 있는 짧은 선택지 2~4개를 적는다.',
+    '3. status = "recommend": 추천에 충분한 맥락이 있으면 즉시 선택한다.',
+    '   - reply에는 상담 답변 1~2문장을 작성한다.',
+    '   - estimatedWorkload에는 대화 내용에서 추산한 expectedTps(정수), strictOrdering(boolean), messageLossTolerance(none|low|tolerable), opsOverhead(minimal|moderate|dedicated), assumptions(이용자 수·일 주문량 등을 어떻게 TPS와 제약 조건으로 환산했는지 한국어 1문장)를 채운다.',
+    '   - recommendation은 아래 실측 벤치마크 사실 표와 판단 기준을 바탕으로 작성하고, evidence에는 사실 id 2~4개를 반드시 인용한다.',
+    '',
+    '참고할 수 있는 실측 벤치마크 사실 표 (id | 브로커 | 항목 = 값 (출처)):',
+    factsForPrompt(),
+    '',
+    '판단 기준(우선순위 순):',
+    '0. 규모가 먼저다: 수십만 TPS 이상이면 유실 허용 여부와 관계없이 파티션으로 수평 확장하고 디스크에 보존하는 Kafka. 인메모리 단일 스레드인 Redis Streams는 이 규모에서 메모리와 샤딩 부담이 크다.',
+    '1. 유실 불가 + 엄격한 순서 + 수만 TPS 이상 → 복제 로그와 파티션 순서를 가진 Kafka가 기본값이다.',
+    '2. 운영 여력이 최소이고 수천 TPS 이하 → 운영 단순성이 성능보다 우선이다. 작업 큐 · 개별 ACK · DLQ가 필요하면 RabbitMQ, 이미 Redis를 쓰거나 유실을 허용하면 Redis Streams.',
+    '3. 수만 TPS 이하에서 유실을 허용하고 최신 값 · 저지연이 중요 → 인메모리 Redis Streams.',
+    '4. 추정 TPS가 실측 최대치를 넘으면, 실측 데이터로는 그 규모를 보장할 수 없다는 점을 tradeOffs에 "실측 범위를 넘는다"고 명시한다.',
+    '',
+    GROUNDING_RULES,
+    '- 사용자가 말한 인원수(명)는 명 단위로만 쓰고, TPS 수치는 estimatedWorkload.expectedTps 또는 실측 표 값만 사용한다.',
+    '- evidence에는 판단을 뒷받침하는 사실 id를 2~4개 인용하고, claim에는 그 수치가 이 워크로드에 주는 의미를 한 문장으로 쓴다.',
+    '- recommendation.confidenceScore는 0~100 정수, summary/reasons/tradeOffs/claim/note는 한국어로 간결하게 작성한다.',
+    '- suggestedConfig에는 추천 브로커의 실제 설정 키(예: acks, min.insync.replicas, MAXLEN, x-queue-type, prefetch)와 초기값을 넣는다.',
+  ].join('\n');
+}
+
+function normalizeConsultRaw(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const obj: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  for (const key of ['followUpQuestions', 'quickReplies', 'estimatedWorkload', 'recommendation']) {
+    if (obj[key] === null) delete obj[key];
+  }
+  if (obj.estimatedWorkload && typeof obj.estimatedWorkload === 'object' && !Array.isArray(obj.estimatedWorkload)) {
+    const ew = { ...(obj.estimatedWorkload as Record<string, unknown>) };
+    if (typeof ew.expectedTps === 'number' && Number.isFinite(ew.expectedTps)) {
+      ew.expectedTps = Math.max(1, Math.min(10_000_000, Math.round(ew.expectedTps)));
+    }
+    obj.estimatedWorkload = ew;
+  }
+  return obj;
+}
+
 const SYSTEM_INSTRUCTION =
   '너는 Kafka, Redis Streams, RabbitMQ를 실무에서 운영해 본 시니어 메시징 아키텍트다. 근거 없는 수치를 지어내지 말고, 주어진 조건과 측정 데이터에 맞춰 판단한다.';
 
@@ -476,6 +637,30 @@ export function groundRecommendation(rec: Recommendation, input: RecommendReques
   const allowed = buildAllowed([
     ...factNumbers(),
     { value: input.expectedTps, unit: 'TPS' },
+    { value: Math.round(rec.confidenceScore), unit: '%' },
+  ]);
+  return checkGrounding(
+    [
+      { field: 'summary', text: rec.summary },
+      ...rec.reasons.map((text, i) => ({ field: `reasons[${i}]`, text })),
+      ...rec.tradeOffs.map((text, i) => ({ field: `tradeOffs[${i}]`, text })),
+      ...rec.evidence.map((e, i) => ({ field: `evidence[${i}].claim`, text: e.claim })),
+      ...rec.suggestedConfig.map((c, i) => ({ field: `suggestedConfig[${i}].note`, text: c.note ?? '' })),
+    ],
+    allowed,
+    rec.evidence.length,
+  );
+}
+
+export function groundConsultation(
+  rec: Recommendation,
+  estimatedWorkload: EstimatedWorkload,
+  messages: readonly ConsultMessage[],
+): GroundingReport {
+  const allowed = buildAllowed([
+    ...factNumbers(),
+    ...extractUserAllowedNumbers(messages),
+    { value: estimatedWorkload.expectedTps, unit: 'TPS' },
     { value: Math.round(rec.confidenceScore), unit: '%' },
   ]);
   return checkGrounding(
@@ -623,6 +808,206 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
   const telemetry: Telemetry = {
     requestId,
     endpoint: 'recommend',
+    model: result.model,
+    cache: 'MISS',
+    latencyMs: Date.now() - startedAt,
+    llmMs: result.llmMs,
+    ttftMs: null,
+    tokens: result.usage,
+    attempts: result.attempts,
+    fallbackUsed: result.model !== PRIMARY_MODEL,
+    grounding: groundingSummary(grounding),
+  };
+  logTelemetry(telemetry);
+  return json(200, { ...payload, cached: false, telemetry }, { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) });
+}
+
+type ConsultResultPayload =
+  | { status: 'off_topic'; reply: string }
+  | { status: 'need_info'; reply: string; followUpQuestions: string[]; quickReplies: string[] }
+  | {
+      status: 'recommend';
+      reply: string;
+      estimatedWorkload: EstimatedWorkload;
+      recommendation: Recommendation;
+      grounding: GroundingReport;
+    };
+
+type CachedConsultation = ConsultResultPayload & { model: string };
+
+async function handleConsult(request: Request, env: AiEnv, ctx: AiContext, ip: string): Promise<Response> {
+  const startedAt = Date.now();
+  const requestId = newRequestId();
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+  const parsed = ConsultRequestSchema.safeParse(body.value);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0]?.message;
+    return json(400, {
+      error: 'INVALID_REQUEST',
+      message: firstIssue || '대화 입력값이 올바르지 않습니다.',
+      issues: parsed.error.issues,
+    });
+  }
+
+  // Layer 1: 0-token deterministic guard (no quota deduction, no LLM call).
+  const precheck = precheckConsultMessages(parsed.data.messages);
+  if (!precheck.ok) {
+    const quota = await readQuota(ip);
+    const telemetry: Telemetry = {
+      requestId,
+      endpoint: 'consult',
+      model: null,
+      cache: 'MISS',
+      latencyMs: Date.now() - startedAt,
+      llmMs: 0,
+      ttftMs: null,
+      tokens: null,
+      attempts: [],
+      fallbackUsed: false,
+      grounding: null,
+    };
+    logTelemetry(telemetry);
+    return json(
+      200,
+      {
+        status: 'off_topic',
+        reply: precheck.reply,
+        blockedByGuard: true,
+        guardReason: precheck.reason,
+        model: null,
+        cached: false,
+        telemetry,
+      },
+      { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) },
+    );
+  }
+
+  const cacheInput = {
+    messages: parsed.data.messages.map((m) => ({ role: m.role, content: m.content })),
+    forceRecommend: Boolean(parsed.data.forceRecommend),
+  };
+  const cacheKey = `consult/${CONSULT_PROMPT_VERSION}/${await sha256Hex(canonicalJson(cacheInput))}`;
+  const cached = await cacheGet(cacheKey);
+  if (cached) {
+    const quota = await readQuota(ip);
+    const data = JSON.parse(cached) as CachedConsultation;
+    const grounding = data.status === 'recommend' ? data.grounding : null;
+    const telemetry: Telemetry = {
+      requestId,
+      endpoint: 'consult',
+      model: data.model,
+      cache: 'HIT',
+      latencyMs: Date.now() - startedAt,
+      llmMs: null,
+      ttftMs: null,
+      tokens: null,
+      attempts: [],
+      fallbackUsed: false,
+      grounding: groundingSummary(grounding),
+    };
+    logTelemetry(telemetry);
+    return json(200, { ...data, cached: true, telemetry }, { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) });
+  }
+
+  const before = await readQuota(ip);
+  if (before.remaining <= 0) return quotaExceeded(before);
+  if (!env.GEMINI_API_KEY) {
+    return json(503, { error: 'AI_NOT_CONFIGURED', message: 'GEMINI_API_KEY 시크릿이 설정되지 않았습니다.' }, quotaHeaders(before));
+  }
+  const quota = await consumeQuota(ip);
+
+  const ai = client(env);
+  let result: RunResult<ConsultResultPayload>;
+  try {
+    result = await runWithFallback<ConsultResultPayload>(
+      async (model, signal) => {
+        const response = await ai.models.generateContent({
+          model,
+          contents: consultPrompt(parsed.data),
+          config: {
+            abortSignal: signal,
+            systemInstruction: SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json',
+            responseJsonSchema: CONSULT_JSON_SCHEMA,
+            temperature: 0.2,
+            maxOutputTokens: 1600,
+          },
+        });
+        let raw: unknown;
+        try {
+          raw = JSON.parse(response.text ?? '');
+        } catch {
+          throw new Error('Model returned non-JSON output');
+        }
+        const checked = ConsultModelOutputSchema.safeParse(normalizeConsultRaw(raw));
+        if (!checked.success) throw new Error(`Model output failed consult schema validation: ${checked.error.message.slice(0, 200)}`);
+
+        const usage = usageFrom(response.usageMetadata);
+        if (checked.data.status === 'off_topic') {
+          return { value: { status: 'off_topic', reply: checked.data.reply }, usage };
+        }
+        if (checked.data.status === 'need_info') {
+          return {
+            value: {
+              status: 'need_info',
+              reply: checked.data.reply,
+              followUpQuestions: checked.data.followUpQuestions,
+              quickReplies: checked.data.quickReplies,
+            },
+            usage,
+          };
+        }
+
+        const recommendation = attachFacts(checked.data.recommendation);
+        if (recommendation.evidence.length < 2) throw new Error('Model cited fewer than 2 distinct benchmark facts');
+        const grounding = groundConsultation(recommendation, checked.data.estimatedWorkload, parsed.data.messages);
+        return {
+          value: {
+            status: 'recommend',
+            reply: checked.data.reply,
+            estimatedWorkload: checked.data.estimatedWorkload,
+            recommendation,
+            grounding,
+          },
+          usage,
+        };
+      },
+      (v) => (v.status === 'recommend' ? v.grounding.ungrounded.length : 0),
+    );
+  } catch (error) {
+    const attempts = error instanceof AttemptsError ? error.attempts : [];
+    const telemetry: Telemetry = {
+      requestId,
+      endpoint: 'consult',
+      model: null,
+      cache: 'MISS',
+      latencyMs: Date.now() - startedAt,
+      llmMs: attempts.reduce((s, a) => s + a.ms, 0),
+      ttftMs: null,
+      tokens: error instanceof AttemptsError ? error.usage : null,
+      attempts,
+      fallbackUsed: attempts.length > 1,
+      grounding: null,
+    };
+    logTelemetry(telemetry);
+    console.error(JSON.stringify({ event: 'ai_consult_failed', requestId, message: error instanceof Error ? error.message.slice(0, 300) : String(error) }));
+    return json(
+      502,
+      { error: 'AI_UPSTREAM_ERROR', message: 'AI 모델 호출에 실패했습니다. 잠시 후 다시 시도해 주세요.', telemetry },
+      { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) },
+    );
+  }
+
+  const payload: CachedConsultation = { ...result.value, model: result.model };
+  const grounding = payload.status === 'recommend' ? payload.grounding : null;
+  if (payload.status !== 'recommend' || payload.grounding.status === 'verified') {
+    ctx.waitUntil(cachePut(cacheKey, JSON.stringify(payload), RECOMMEND_CACHE_TTL_SECONDS));
+  }
+
+  const telemetry: Telemetry = {
+    requestId,
+    endpoint: 'consult',
     model: result.model,
     cache: 'MISS',
     latencyMs: Date.now() - startedAt,
@@ -884,15 +1269,15 @@ async function routeAi(request: Request, env: AiEnv, ctx: AiContext, ip: string,
     return json(200, { limit: AI_DAILY_LIMIT, remaining: quota.remaining, models: { primary: PRIMARY_MODEL, fallback: FALLBACK_MODEL } }, quotaHeaders(quota));
   }
 
-  if (pathname === '/api/ai/recommend' || pathname === '/api/ai/diagnose') {
+  if (pathname === '/api/ai/recommend' || pathname === '/api/ai/consult' || pathname === '/api/ai/diagnose') {
     if (request.method !== 'POST') return json(405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: 'POST' });
     const type = request.headers.get('content-type') ?? '';
     if (!type.toLowerCase().includes('application/json')) {
       return json(415, { error: 'UNSUPPORTED_MEDIA_TYPE', message: 'Content-Type: application/json 이 필요합니다.' });
     }
-    return pathname === '/api/ai/recommend'
-      ? handleRecommend(request, env, ctx, ip)
-      : handleDiagnose(request, env, ctx, ip);
+    if (pathname === '/api/ai/recommend') return handleRecommend(request, env, ctx, ip);
+    if (pathname === '/api/ai/consult') return handleConsult(request, env, ctx, ip);
+    return handleDiagnose(request, env, ctx, ip);
   }
 
   return json(404, { error: 'NOT_FOUND' });

@@ -21,7 +21,7 @@ export interface WafDecision {
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** The only endpoints that accept a request body (AI advisor, JSON POST). */
-export const POST_ALLOWED_PATHS: ReadonlySet<string> = new Set(['/api/ai/recommend', '/api/ai/diagnose']);
+export const POST_ALLOWED_PATHS: ReadonlySet<string> = new Set(['/api/ai/recommend', '/api/ai/diagnose', '/api/ai/consult']);
 
 /**
  * WAF-02: Common vulnerability scanner targets & sensitive dotfiles/backups.
