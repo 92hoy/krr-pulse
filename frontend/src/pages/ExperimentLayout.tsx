@@ -67,7 +67,7 @@ export function LabPager({ route }: { route: RouteId }) {
           <span className="font-semibold text-slate-200 group-hover:text-white">{prev.label}</span>
         </a>
       ) : (
-        <a href="#/" className={cell}>
+        <a href="#/overview" className={cell}>
           <span className="text-[11px] text-slate-500">← 처음으로</span>
           <span className="font-semibold text-slate-200 group-hover:text-white">개요</span>
         </a>

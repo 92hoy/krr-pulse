@@ -9,6 +9,7 @@ import { buildBenchmarkSnapshot, type BenchmarkSnapshot } from './lib/benchmarkS
 import { AiAdvisorPage } from './pages/AiAdvisorPage';
 import { IsolationPage, RacePage, ReplayPage, SpikePage } from './pages/ExperimentPages';
 import type { BrokerId } from './types/brokerArena';
+import { IntroPage } from './pages/IntroPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { CodePage } from './pages/CodePage';
 import { LabPager } from './pages/ExperimentLayout';
@@ -30,6 +31,14 @@ export default function App() {
     setAiSnapshot(buildBenchmarkSnapshot(state));
     window.location.hash = AI_HASH;
   }, [state]);
+
+  if (route === 'intro') {
+    return (
+      <EasyGuideProvider>
+        <IntroPage state={state} />
+      </EasyGuideProvider>
+    );
+  }
 
   return (
     <EasyGuideProvider>
