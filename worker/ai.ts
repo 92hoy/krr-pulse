@@ -920,7 +920,7 @@ async function handleConsult(request: Request, env: AiEnv, ctx: AiContext, ip: s
   const ai = client(env);
   let result: RunResult<ConsultResultPayload>;
   try {
-    result = await runWithFallback(
+    result = await runWithFallback<ConsultResultPayload>(
       async (model, signal) => {
         const response = await ai.models.generateContent({
           model,
