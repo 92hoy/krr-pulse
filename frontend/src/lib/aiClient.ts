@@ -42,7 +42,7 @@ export interface Grounding {
 /** Per-request observability returned by the Worker. */
 export interface Telemetry {
   requestId: string;
-  endpoint: 'recommend' | 'diagnose';
+  endpoint: 'recommend' | 'diagnose' | 'consult';
   model: string | null;
   cache: 'HIT' | 'MISS';
   latencyMs: number;
@@ -58,6 +58,30 @@ export interface RecommendResult {
   model: string;
   cached: boolean;
   grounding?: Grounding;
+  telemetry?: Telemetry;
+}
+
+export interface ConsultMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface EstimatedWorkload extends RecommendInput {
+  assumptions: string;
+}
+
+export interface ConsultResult {
+  status: 'off_topic' | 'need_info' | 'recommend';
+  reply: string;
+  blockedByGuard?: boolean;
+  guardReason?: 'too_short' | 'injection' | 'obvious_off_topic';
+  followUpQuestions?: string[];
+  quickReplies?: string[];
+  estimatedWorkload?: EstimatedWorkload;
+  recommendation?: Recommendation;
+  grounding?: Grounding;
+  model: string | null;
+  cached: boolean;
   telemetry?: Telemetry;
 }
 
@@ -141,6 +165,32 @@ export async function requestRecommendation(
   });
   if (!res.ok) throw await errorFrom(res);
   const result = (await res.json()) as RecommendResult;
+  return {
+    result,
+    meta: {
+      cached: result.cached ?? res.headers.get('X-AI-Cache') === 'HIT',
+      model: result.model ?? res.headers.get('X-AI-Model'),
+      remaining: remainingFrom(res),
+      limit: limitFrom(res),
+    },
+  };
+}
+
+export async function requestConsultation(
+  messages: ConsultMessage[],
+  opts?: { forceRecommend?: boolean; signal?: AbortSignal },
+): Promise<{ result: ConsultResult; meta: AiMeta }> {
+  const res = await fetch('/api/ai/consult', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      messages,
+      ...(opts?.forceRecommend ? { forceRecommend: true } : {}),
+    }),
+    signal: opts?.signal,
+  });
+  if (!res.ok) throw await errorFrom(res);
+  const result = (await res.json()) as ConsultResult;
   return {
     result,
     meta: {

@@ -266,3 +266,151 @@ test('preAnalysis: names the latency and throughput outliers deterministically',
   assert.match(preAnalysis({ kafka: m(1780, 42), redisStreams: m(210, 35), rabbitmq: m(1740, 60) }).join('\n'), /처리량 이상치: Redis Streams 210 TPS/);
   assert.match(preAnalysis({ kafka: m(0, 0), redisStreams: m(0, 0), rabbitmq: m(0, 0) }).join('\n'), /측정이 실패/);
 });
+
+interface ConsultBody {
+  status: 'off_topic' | 'need_info' | 'recommend';
+  reply: string;
+  blockedByGuard?: boolean;
+  guardReason?: string;
+  followUpQuestions?: string[];
+  quickReplies?: string[];
+  estimatedWorkload?: { expectedTps: number; strictOrdering: boolean; messageLossTolerance: string; opsOverhead: string; assumptions: string };
+  recommendation?: RecommendBody['recommendation'];
+  grounding?: RecommendBody['grounding'];
+  model: string | null;
+  cached: boolean;
+  telemetry: { cache: string; tokens: { total: number } | null; endpoint: string };
+}
+
+test('consult: 0-token precheck blocks obvious off-topic queries without calling LLM or deducting quota', async () => {
+  mockGemini();
+  const res = await worker.fetch(post('/api/ai/consult', { messages: [{ role: 'user', content: '오늘 점심 뭐 먹지?' }] }, '198.51.100.31'), env);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as ConsultBody;
+  assert.equal(body.status, 'off_topic');
+  assert.equal(body.blockedByGuard, true);
+  assert.equal(body.model, null);
+  assert.equal(body.telemetry.tokens, null);
+  assert.equal(calls.length, 0);
+  assert.equal(res.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT));
+  globalThis.fetch = realFetch;
+});
+
+test('consult: LLM marks unrelated backend-sounding query as off_topic and deducts quota once', async () => {
+  mockGemini({
+    primary: {
+      status: 'off_topic',
+      reply: '이 상담은 메시지 브로커 아키텍처 추천 전용입니다.',
+      followUpQuestions: null,
+      quickReplies: null,
+      estimatedWorkload: null,
+      recommendation: null,
+    },
+  });
+  const res = await worker.fetch(
+    post('/api/ai/consult', { messages: [{ role: 'user', content: '리액트 useEffect 의존성 배열 문법 설명해줘' }] }, '198.51.100.32'),
+    env,
+  );
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as ConsultBody;
+  assert.equal(body.status, 'off_topic');
+  assert.notEqual(body.blockedByGuard, true);
+  assert.equal(calls.length, 1);
+  assert.equal(res.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT - 1));
+  globalThis.fetch = realFetch;
+});
+
+test('consult: returns need_info with followUpQuestions and quickReplies when input is sparse', async () => {
+  mockGemini({
+    primary: {
+      status: 'need_info',
+      reply: '적합한 브로커를 고르기 위해 두 가지만 더 알려 주세요.',
+      followUpQuestions: ['피크 시간대 예상 주문 수나 동시 접속자 규모가 어느 정도인가요?', '메시지 유실을 절대 허용할 수 없나요?'],
+      quickReplies: ['주문/결제라 유실 불가', '초당 수백 건 이하 소규모', '이미 Redis 운영 중'],
+      estimatedWorkload: null,
+      recommendation: null,
+    },
+  });
+  const res = await worker.fetch(
+    post('/api/ai/consult', { messages: [{ role: 'user', content: '신규 쇼핑몰 백엔드에 메시지 큐를 도입하려는데 뭘 쓰면 좋을까요?' }] }, '198.51.100.33'),
+    env,
+  );
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as ConsultBody;
+  assert.equal(body.status, 'need_info');
+  assert.equal(body.followUpQuestions?.length, 2);
+  assert.equal(body.quickReplies?.length, 3);
+  globalThis.fetch = realFetch;
+});
+
+test('consult: returns recommend with server facts, passes grounding with user numbers, and serves 2nd call from cache', async () => {
+  const consultRec = {
+    ...RECOMMENDATION,
+    summary: '피크 2,000 TPS와 하루 주문 5만 건 규모에서 유실 불가 조건을 만족하려면 Kafka가 맞습니다.',
+  };
+  mockGemini({
+    primary: {
+      status: 'recommend',
+      reply: '말씀하신 규모와 조건을 기준으로 Apache Kafka를 추천합니다.',
+      estimatedWorkload: {
+        expectedTps: 2000,
+        strictOrdering: true,
+        messageLossTolerance: 'none',
+        opsOverhead: 'moderate',
+        assumptions: '오픈 시 2만 명 동시 접속 기준 피크 2,000 TPS로 추산했습니다.',
+      },
+      recommendation: consultRec,
+    },
+  });
+  const payload = {
+    messages: [{ role: 'user', content: '티켓팅 사이트 개발 중이며 하루 주문 5만 건, 피크 2만 명 접속 시 2,000 TPS 예상합니다.' }],
+  };
+  const ip = '198.51.100.34';
+  const first = await worker.fetch(post('/api/ai/consult', payload, ip), env);
+  assert.equal(first.status, 200);
+  const a = (await first.json()) as ConsultBody;
+  assert.equal(a.status, 'recommend');
+  assert.equal(a.cached, false);
+  assert.equal(a.grounding?.status, 'verified');
+  assert.equal(a.estimatedWorkload?.expectedTps, 2000);
+  assert.deepEqual(
+    a.recommendation?.evidence.map((e) => [e.factId, e.fact.value, e.fact.unit]),
+    [['race.kafka.tps', 51958, 'TPS'], ['k6.kafka.p95', 40.9, 'ms']],
+  );
+  assert.equal(first.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT - 1));
+
+  calls = [];
+  const second = await worker.fetch(post('/api/ai/consult', payload, ip), env);
+  assert.equal(second.status, 200);
+  const b = (await second.json()) as ConsultBody;
+  assert.equal(b.cached, true);
+  assert.equal(calls.length, 0);
+  assert.equal(second.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT - 1));
+  globalThis.fetch = realFetch;
+});
+
+test('consult: rejects conversations exceeding 4 user turns with 400', async () => {
+  const res = await worker.fetch(
+    post(
+      '/api/ai/consult',
+      {
+        messages: [
+          { role: 'user', content: '질문 1입니다 메시지 큐 추천' },
+          { role: 'assistant', content: '답변 1' },
+          { role: 'user', content: '질문 2입니다' },
+          { role: 'assistant', content: '답변 2' },
+          { role: 'user', content: '질문 3입니다' },
+          { role: 'assistant', content: '답변 3' },
+          { role: 'user', content: '질문 4입니다' },
+          { role: 'assistant', content: '답변 4' },
+          { role: 'user', content: '질문 5입니다' },
+        ],
+      },
+      '198.51.100.35',
+    ),
+    env,
+  );
+  assert.equal(res.status, 400);
+  assert.equal(res.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT));
+});
+

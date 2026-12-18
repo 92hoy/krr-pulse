@@ -22,7 +22,7 @@ export interface Attempt {
 
 export interface Telemetry {
   requestId: string;
-  endpoint: 'recommend' | 'diagnose';
+  endpoint: 'recommend' | 'diagnose' | 'consult';
   model: string | null;
   cache: 'HIT' | 'MISS';
   /** Total time spent inside the Worker for this request. */

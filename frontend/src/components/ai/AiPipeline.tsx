@@ -4,7 +4,7 @@ import { AI_EVAL } from '../../content/aiEval';
 import { InfoTip } from '../Term';
 
 const STEPS: { icon: ComponentType<{ className?: string }>; title: string; short: string; detail: string }[] = [
-  { icon: KeyRound, title: '입력 검증', short: 'Zod · 8KB · 일일 한도', detail: '요청 본문을 Zod로 검증하고, IP당 하루 15회 한도를 확인합니다. API 키는 Worker 시크릿에만 있습니다.' },
+  { icon: KeyRound, title: '입력 검증', short: 'Zod · 8KB · 일일 한도', detail: '요청 본문을 Zod로 검증하고, 대화 상담은 최대 4턴 제한 및 무관한 질문 0토큰 사전 차단을 먼저 수행합니다. IP당 하루 15회 한도를 확인하며 API 키는 Worker 시크릿에만 있습니다.' },
   { icon: Database, title: '캐시', short: 'SHA-256 · 24시간', detail: '입력을 정규화해 SHA-256으로 키를 만들고, 프롬프트 버전을 붙여 24시간 캐시합니다. 캐시 응답은 한도를 쓰지 않습니다.' },
   { icon: Sparkles, title: 'Gemini 호출', short: '실측 표 + 판단 기준', detail: '실측 벤치마크 표(id 포함)와 판단 기준을 함께 보냅니다. 진단은 서버가 이상치를 먼저 계산해 넘깁니다. 주 모델이 실패하면 보조 모델로 넘어갑니다.' },
   { icon: FileCheck2, title: '형식 강제', short: 'JSON 스키마 + Zod', detail: '추천은 JSON 스키마로 형식을 강제하고 Zod로 다시 검증합니다. 근거는 id로만 고르게 하고 숫자는 서버가 표에서 채웁니다.' },
