@@ -1,14 +1,40 @@
 import {
+  Activity,
   ArrowRight,
+  CheckCircle2,
+  Coffee,
   Cpu,
   Database,
   ExternalLink,
   Gauge,
+  HardDrive,
+  Layers,
   LayoutGrid,
+  Lock,
+  Radio,
   Server,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Workflow,
+  Zap,
 } from 'lucide-react';
+import {
+  siApachekafka,
+  siCloudflareworkers,
+  siDocker,
+  siGithubactions,
+  siGooglegemini,
+  siK6,
+  siRabbitmq,
+  siReact,
+  siRedis,
+  siSpringboot,
+  siTailwindcss,
+  siTypescript,
+  siVite,
+  siZod,
+} from 'simple-icons';
 import type { ComponentType } from 'react';
 import { BrokerLogo } from '../components/icons';
 import { REPO_URL } from '../components/layout/SiteHeader';
@@ -17,12 +43,25 @@ import { BROKER_META, BROKER_TONE } from '../lib/brokers';
 import { AI_HASH, OVERVIEW_HASH } from '../lib/routes';
 import type { ArenaState, BrokerId } from '../types/brokerArena';
 
+interface BrandIconData {
+  path: string;
+  title: string;
+}
+
+interface TechChip {
+  label: string;
+  brand?: BrandIconData;
+  icon?: ComponentType<{ className?: string }>;
+  color: string;
+  featured?: boolean;
+}
+
 interface StackRow {
   icon: ComponentType<{ className?: string }>;
   tone: string;
   category: string;
   summary: string;
-  chips: string[];
+  chips: TechChip[];
 }
 
 const CORE_FEATURES = [
@@ -45,12 +84,12 @@ const STACK_ROWS: StackRow[] = [
     category: '생성형 AI · LLM',
     summary: '자연어 워크로드 상담 · 조건 추천 · SSE 병목 진단',
     chips: [
-      'Google Gemini (@google/genai)',
-      'gemini-4-hydrogen / 3.5-flash-lite 폴백',
-      'Structured JSON + Zod',
-      '서버 수치 환각 검증(Grounding)',
-      '0토큰 오프토픽 가드레일',
-      `평가셋 ${AI_EVAL.latest.passed}/${AI_EVAL.latest.total}`,
+      { label: 'Google Gemini (@google/genai)', brand: siGooglegemini, color: '#A78BFA', featured: true },
+      { label: 'gemini-4-hydrogen / 3.5-flash-lite 폴백', icon: Workflow, color: '#818CF8' },
+      { label: 'Structured JSON + Zod', brand: siZod, color: '#60A5FA', featured: true },
+      { label: '서버 수치 환각 검증(Grounding)', icon: ShieldCheck, color: '#34D399' },
+      { label: '0토큰 오프토픽 가드레일', icon: ShieldAlert, color: '#F59E0B' },
+      { label: `평가셋 ${AI_EVAL.latest.passed}/${AI_EVAL.latest.total}`, icon: CheckCircle2, color: '#10B981' },
     ],
   },
   {
@@ -59,10 +98,10 @@ const STACK_ROWS: StackRow[] = [
     category: '백엔드 서버',
     summary: '단일 Spring 서버에서 3종 브로커 병렬 발행 · 소비 및 SSE 중계',
     chips: [
-      'Java 21',
-      'Spring Boot 4.2 (WebMVC · Actuator)',
-      'kafka-clients · Lettuce · amqp-client 직접 제어',
-      'SSE 실시간 중계',
+      { label: 'Java 21', icon: Coffee, color: '#F97316', featured: true },
+      { label: 'Spring Boot 4.2 (WebMVC · Actuator)', brand: siSpringboot, color: '#6DB33F', featured: true },
+      { label: 'kafka-clients · Lettuce · amqp-client 직접 제어', icon: Layers, color: '#94A3B8' },
+      { label: 'SSE 실시간 중계', icon: Radio, color: '#34D399' },
     ],
   },
   {
@@ -71,10 +110,10 @@ const STACK_ROWS: StackRow[] = [
     category: '메시지 브로커 · 저장소',
     summary: 'RDB 없이 브로커 자체 저장 모델과 Edge 캐시만으로 상태 유지',
     chips: [
-      'Apache Kafka 3.9 (KRaft)',
-      'Redis 7.4 (Streams)',
-      'RabbitMQ 4.1 (AMQP · DLX)',
-      'Workers Cache API (24h SHA-256)',
+      { label: 'Apache Kafka 3.9 (KRaft)', brand: siApachekafka, color: '#818CF8', featured: true },
+      { label: 'Redis 7.4 (Streams)', brand: siRedis, color: '#EF4444', featured: true },
+      { label: 'RabbitMQ 4.1 (AMQP · DLX)', brand: siRabbitmq, color: '#FF6600', featured: true },
+      { label: 'Workers Cache API (24h SHA-256)', icon: HardDrive, color: '#F59E0B' },
     ],
   },
   {
@@ -82,7 +121,13 @@ const STACK_ROWS: StackRow[] = [
     tone: 'border-sky-400/30 bg-sky-500/15 text-sky-300',
     category: '프론트엔드',
     summary: '백엔드 유무에 관계없이 동일 이벤트 스키마로 동작하는 관제 UI',
-    chips: ['React 19', 'TypeScript 5.9', 'Vite 8', 'Tailwind CSS 4', '반응형 다크 SPA'],
+    chips: [
+      { label: 'React 19', brand: siReact, color: '#61DAFB', featured: true },
+      { label: 'TypeScript 5.9', brand: siTypescript, color: '#3B82F6', featured: true },
+      { label: 'Vite 8', brand: siVite, color: '#818CF8', featured: true },
+      { label: 'Tailwind CSS 4', brand: siTailwindcss, color: '#06B6D4', featured: true },
+      { label: '반응형 다크 SPA', icon: LayoutGrid, color: '#94A3B8' },
+    ],
   },
   {
     icon: ShieldCheck,
@@ -90,10 +135,10 @@ const STACK_ROWS: StackRow[] = [
     category: '클라우드 · 보안 · CI/CD',
     summary: 'Cloudflare Workers 엣지 게이트웨이 + 자동 테스트/배포 파이프라인',
     chips: [
-      'Cloudflare Workers (Assets + run_worker_first)',
-      '커스텀 WAF 5규칙 · IP Rate Limit 1규칙',
-      'Docker Compose',
-      'GitHub Actions CI',
+      { label: 'Cloudflare Workers (Assets + run_worker_first)', brand: siCloudflareworkers, color: '#F38020', featured: true },
+      { label: '커스텀 WAF 5규칙 · IP Rate Limit 1규칙', icon: Lock, color: '#A78BFA' },
+      { label: 'Docker Compose', brand: siDocker, color: '#2496ED', featured: true },
+      { label: 'GitHub Actions CI', brand: siGithubactions, color: '#38BDF8', featured: true },
     ],
   },
   {
@@ -101,9 +146,47 @@ const STACK_ROWS: StackRow[] = [
     tone: 'border-rose-400/30 bg-rose-500/15 text-rose-300',
     category: '성능 벤치마크',
     summary: '실제 컨테이너 부하 실측치를 대시보드와 AI 근거 인용에 그대로 연결',
-    chips: ['k6 (50 VU · 2,000건 HTTP 실측)', '내장 워커풀 중앙값 측정', '실측 데이터 AI 근거 인용'],
+    chips: [
+      { label: 'k6 (50 VU · 2,000건 HTTP 실측)', brand: siK6, color: '#A78BFA', featured: true },
+      { label: '내장 워커풀 중앙값 측정', icon: Activity, color: '#FB7185' },
+      { label: '실측 데이터 AI 근거 인용', icon: Zap, color: '#F472B6' },
+    ],
   },
 ];
+
+function TechChipBadge({ chip }: { chip: TechChip }) {
+  const Icon = chip.icon;
+  return (
+    <span
+      className={`num inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] leading-none transition ${
+        chip.featured ? 'font-medium shadow-sm' : ''
+      }`}
+      style={{
+        backgroundColor: `${chip.color}${chip.featured ? '24' : '12'}`,
+        borderColor: `${chip.color}${chip.featured ? '66' : '38'}`,
+        color: chip.featured ? '#F8FAFC' : '#E2E8F0',
+      }}
+    >
+      {chip.brand ? (
+        <svg
+          role="img"
+          viewBox="0 0 24 24"
+          className="h-3.5 w-3.5 shrink-0"
+          style={{ color: chip.color }}
+          fill="currentColor"
+          aria-hidden
+        >
+          <path d={chip.brand.path} />
+        </svg>
+      ) : Icon ? (
+        <span style={{ color: chip.color }} className="inline-flex shrink-0">
+          <Icon className="h-3.5 w-3.5" aria-hidden />
+        </span>
+      ) : null}
+      <span>{chip.label}</span>
+    </span>
+  );
+}
 
 const SNAPSHOT_BARS: { broker: BrokerId; latency: string; tps: string; barWidth: number }[] = [
   { broker: 'REDIS_STREAMS', latency: '29.4 ms', tps: '1,800 TPS', barWidth: 96 },
@@ -251,12 +334,7 @@ export function IntroPage({ state }: { state: ArenaState }) {
                         </div>
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {row.chips.map((chip) => (
-                            <span
-                              key={chip}
-                              className="num rounded-md border border-line bg-elevated/65 px-2 py-0.5 text-[11px] text-slate-200"
-                            >
-                              {chip}
-                            </span>
+                            <TechChipBadge key={chip.label} chip={chip} />
                           ))}
                         </div>
                       </div>
