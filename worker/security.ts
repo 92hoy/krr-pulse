@@ -92,7 +92,7 @@ function safeDecode(value: string): string {
  */
 export function evaluateWaf(request: Request): WafDecision {
   // WAF-01: Block disallowed HTTP methods (static portfolio only needs GET/HEAD/OPTIONS,
-  // plus POST on the two AI advisor endpoints)
+  // plus POST on the three AI advisor endpoints)
   const method = request.method.toUpperCase();
   const postAllowed = method === 'POST' && POST_ALLOWED_PATHS.has(new URL(request.url).pathname);
   if (!ALLOWED_METHODS.has(method) && !postAllowed) {
