@@ -68,6 +68,10 @@
 <details>
 <summary>📸 스크린샷</summary>
 
+**포트폴리오 소개 첫 화면** (`#/`)
+
+![Intro](docs/intro.png)
+
 | 개요 | 모바일 |
 | :-: | :-: |
 | <img src="docs/overview.png" width="560" /> | <img src="docs/mobile.png" width="200" /> |
@@ -75,6 +79,11 @@
 **AI 아키텍처 어드바이저** (실측 근거 카드 · 근거 검증 배지 · 요청 상세, 화면 예시)
 
 ![AI advisor](docs/ai-advisor.png)
+
+**대화형 AI 상담** (시나리오 프리셋 · 메시지 큐와 무관한 질문은 LLM 호출 없이 차단)
+
+![AI consult](docs/ai-consult.png)
+![Off-topic guard](docs/ai-consult-guard.png)
 
 **1분 둘러보기** (사이트 지도 · 화면 읽는 법 · 추천 코스)
 
@@ -124,7 +133,7 @@ AI 탭 ── POST /api/ai/* ── Cloudflare Worker ─ WAF · Rate Limit · I
 
 | 엔드포인트 | 내용 |
 |---|---|
-| `POST /api/ai/consult` | 자연어 워크로드 상담(대화형). [`worker/consultGuard.ts`](worker/consultGuard.ts)의 0토큰 오프토픽 사전 가드레일로 메시지큐 무관 질문을 LLM 호출 없이 차단하고, 정보가 부족하면 추가 질문(`clarify`), 충분하면 브로커 추천 + 실측 근거 카드 반환 |
+| `POST /api/ai/consult` | 자연어 워크로드 상담(대화형). [`worker/consultGuard.ts`](worker/consultGuard.ts)의 0토큰 오프토픽 사전 가드레일로 메시지큐 무관 질문을 LLM 호출 없이 차단하고, 정보가 부족하면 추가 질문(`need_info`), 충분하면 브로커 추천 + 실측 근거 카드 반환 |
 | `POST /api/ai/recommend` | TPS · 순서 보장 · 유실 허용치 · 운영 여력 → Kafka / Redis Streams / RabbitMQ 중 1개 추천. `responseJsonSchema`로 형식 강제, 서버에서 Zod 검증, 입력 SHA-256 해시로 `caches.default`에 24시간 캐시 |
 | `POST /api/ai/diagnose` | 브로커별 처리량 · P99 · Payload → 병목 진단 리포트를 SSE(`text/event-stream`)로 스트리밍, 같은 수치는 24시간 캐시를 같은 SSE로 재생 |
 | `GET /api/ai/quota` | 남은 분석 횟수 |
@@ -137,7 +146,7 @@ AI 탭 ── POST /api/ai/* ── Cloudflare Worker ─ WAF · Rate Limit · I
 
 **관측성** — 요청마다 `telemetry`(Worker 총 지연 · LLM 대기 · 첫 토큰 TTFT · 입력/출력 토큰 · 캐시 HIT/MISS · 모델 · 폴백 시도)를 응답과 `Server-Timing` 헤더로 돌려주고, UI 결과 하단에 한 줄로 표시하며, Workers Logs에 `ai_call` JSON 한 줄로 남깁니다.
 
-**평가셋** — [`eval/cases.ts`](eval/cases.ts)의 10문항(추천 6 · 진단 4)을 속성 기반으로 채점합니다: 기대 브로커, 실측 근거 2개+, 근거 검증 통과, 브로커에 맞는 설정 키, 한국어, 측정 범위 한계 언급, 이상치 브로커 지목, 4단 구성, 입력 수치 인용, 비정상 수치 지적.
+**평가셋** — [`eval/cases.ts`](eval/cases.ts)의 10문항(추천 6 · 진단 4, 대화형 상담은 미포함)을 속성 기반으로 채점합니다: 기대 브로커, 실측 근거 2개+, 근거 검증 통과, 브로커에 맞는 설정 키, 한국어, 측정 범위 한계 언급, 이상치 브로커 지목, 4단 구성, 입력 수치 인용, 비정상 수치 지적.
 
 ```bash
 npm run eval:ai -- --target https://krr-pulse.hoy9209.workers.dev   # 배포된 Worker 대상 (키 불필요)
