@@ -200,8 +200,8 @@ export function RaceComparisonSection({ state }: { state: ArenaState }) {
 
       {state.mode === 'DEMO' && (
         <p className="mt-4 text-xs text-slate-500">
-          ℹ️ DEMO 모드의 수치는 브로커별 특성을 표현한 시뮬레이션 프로파일이며 실측값이 아닙니다. 실측 벤치마크는 로컬 Docker + k6로
-          측정 예정입니다.
+          ℹ️ DEMO 모드의 수치는 브로커별 특성을 표현한 시뮬레이션 프로파일이며 실측값이 아닙니다. 로컬 Docker + k6 실측 결과는 개요의
+          'k6 실측 · 비교표' 탭에서 볼 수 있습니다.
         </p>
       )}
     </section>
