@@ -782,7 +782,7 @@ export function AiAdvisorPage({ snapshot }: { snapshot: BenchmarkSnapshot | null
               <InfoTip label="어떻게 동작하나요?" width={320}>
                 <p>브라우저 → Cloudflare Worker → Gemini 순서로 호출하며, API 키는 Worker 시크릿에만 있습니다.</p>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4">
-                  <li>IP당 하루 15회(LLM 호출 기준). 주 모델 실패 시 보조 모델로 자동 재시도</li>
+                  <li>IP당 하루 15회, 사이트 전체 하루 50회 호출 상한. 주 모델 실패 시 보조 모델로 자동 재시도</li>
                   <li>답변 속 수치는 실측 벤치마크 · 입력값과 서버에서 대조(근거 검증)</li>
                   <li>응답마다 지연 · 토큰 · 캐시 여부 · 모델을 하단에 표시하고 Workers Logs에 기록</li>
                 </ul>

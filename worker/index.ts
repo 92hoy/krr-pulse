@@ -4,6 +4,7 @@ import {
   getClientKey,
   withSecurityHeaders,
 } from './security.ts';
+import type { AiBudgetNamespace } from './aiBudget.ts';
 
 export interface RateLimitBinding {
   limit(options: { key: string; delta?: number }): Promise<{ success: boolean }>;
@@ -18,6 +19,8 @@ export interface Env {
   RATE_LIMITER: RateLimitBinding;
   /** Set with `npx wrangler secret put GEMINI_API_KEY` (never committed). */
   GEMINI_API_KEY: string;
+  /** Daily AI usage counters. The AI endpoints refuse to call Gemini without it. */
+  AI_BUDGET?: AiBudgetNamespace;
 }
 
 export interface WorkerContext {

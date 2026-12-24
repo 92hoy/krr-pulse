@@ -12,12 +12,23 @@
  * An answer with unverifiable numbers is regenerated once on the fallback model
  * and, if still flagged, returned with the flags shown and never cached.
  *
- * Storage uses only the Workers standard `caches.default` (no paid KV binding).
+ * Usage limits are counted in a Durable Object (worker/aiBudget.ts); without it no Gemini call is made.
+ *
+ * Answers are cached in the Workers standard `caches.default` (no paid KV binding).
  * Note: `caches.default` is per data center and is a no-op on `*.workers.dev`
  * hostnames, so each lookup is backed by a small in-isolate memory map as well.
  */
 import { ApiError, GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
+import {
+  AI_DAILY_CALL_CAP,
+  AI_DAILY_LIMIT,
+  visitorNetwork,
+  type AiBudgetNamespace,
+  type AiBudgetStub,
+  type BudgetState,
+  type Reservation,
+} from './aiBudget.ts';
 import { BENCHMARK_FACTS, FACT_BY_ID, factsForPrompt, type BenchmarkFact } from '../shared/benchmarkFacts.ts';
 import {
   extractUserAllowedNumbers,
@@ -46,7 +57,8 @@ export const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 // ───────────────────────────── Limits ─────────────────────────────
 
-export const AI_DAILY_LIMIT = 15;
+/** Ceiling per Gemini call, thinking included. A normal answer uses about 5,000 tokens in total. */
+const MAX_OUTPUT_TOKENS = 8192;
 const RECOMMEND_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const DIAGNOSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const MAX_BODY_BYTES = 8 * 1024;
@@ -57,6 +69,7 @@ const CONSULT_PROMPT_VERSION = 'c1';
 
 export interface AiEnv {
   GEMINI_API_KEY: string;
+  AI_BUDGET?: AiBudgetNamespace;
 }
 
 export interface AiContext {
@@ -353,16 +366,7 @@ async function readJsonBody(request: Request): Promise<{ ok: true; value: unknow
   }
 }
 
-// ───────────────────────────── Daily IP rate limiter ─────────────────────────────
-
-interface QuotaState {
-  used: number;
-  remaining: number;
-}
-
-function utcDay(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+// ───────────────────────────── Daily limits ─────────────────────────────
 
 function secondsUntilUtcMidnight(): number {
   const now = new Date();
@@ -370,41 +374,83 @@ function secondsUntilUtcMidnight(): number {
   return Math.max(60, Math.ceil((next - now.getTime()) / 1000));
 }
 
-async function quotaKey(ip: string): Promise<string> {
-  // Hash the IP so raw addresses never end up in cache keys.
-  return `ratelimit/${utcDay()}/${(await sha256Hex(`krr-pulse:${ip}`)).slice(0, 32)}`;
+function budgetStub(env: AiEnv): AiBudgetStub {
+  if (!env.AI_BUDGET) throw new Error('AI_BUDGET binding is missing');
+  return env.AI_BUDGET.getByName('site');
 }
 
-async function readQuota(ip: string): Promise<QuotaState> {
-  const raw = await cacheGet(await quotaKey(ip));
-  const used = raw ? Math.max(0, Number.parseInt(raw, 10) || 0) : 0;
-  return { used, remaining: Math.max(0, AI_DAILY_LIMIT - used) };
+/** Hash the visitor's network so raw addresses are never stored. */
+async function visitorKey(ip: string): Promise<string> {
+  return (await sha256Hex(`krr-pulse:${visitorNetwork(ip)}`)).slice(0, 32);
 }
 
-async function consumeQuota(ip: string): Promise<QuotaState> {
-  const key = await quotaKey(ip);
-  const current = await readQuota(ip);
-  const used = current.used + 1;
-  await cachePut(key, String(used), secondsUntilUtcMidnight());
-  return { used, remaining: Math.max(0, AI_DAILY_LIMIT - used) };
+function logBudgetError(error: unknown): void {
+  console.error(JSON.stringify({ event: 'ai_budget_unavailable', message: error instanceof Error ? error.message.slice(0, 200) : String(error) }));
 }
 
-function quotaHeaders(q: QuotaState): Record<string, string> {
+/** For display only. Unreachable counters read as "nothing left". */
+async function readQuota(env: AiEnv, ip: string): Promise<BudgetState> {
+  try {
+    return await budgetStub(env).peek(await visitorKey(ip));
+  } catch (error) {
+    logBudgetError(error);
+    return { remaining: 0, siteRemaining: 0 };
+  }
+}
+
+function quotaHeaders(q: BudgetState): Record<string, string> {
   return {
     'X-RateLimit-Limit': String(AI_DAILY_LIMIT),
     'X-RateLimit-Remaining': String(q.remaining),
   };
 }
 
-function quotaExceeded(q: QuotaState): Response {
-  return json(
-    429,
-    {
-      error: 'AI_DAILY_LIMIT',
-      message: `오늘의 AI 분석 한도(${AI_DAILY_LIMIT}회)를 모두 사용했습니다. 내일(UTC 0시) 다시 시도해 주세요.`,
-    },
-    { ...quotaHeaders(q), 'Retry-After': String(secondsUntilUtcMidnight()) },
-  );
+/** Books one analysis, or returns the response that refuses it. Must succeed before any Gemini call. */
+async function reserveAnalysis(env: AiEnv, ip: string): Promise<{ ok: true; quota: BudgetState } | { ok: false; response: Response }> {
+  if (!env.GEMINI_API_KEY) {
+    return { ok: false, response: json(503, { error: 'AI_NOT_CONFIGURED', message: 'GEMINI_API_KEY 시크릿이 설정되지 않았습니다.' }) };
+  }
+  let result: Reservation;
+  try {
+    result = await budgetStub(env).reserve(await visitorKey(ip));
+  } catch (error) {
+    // Fail closed: without working counters there is no spending limit, so don't call Gemini.
+    logBudgetError(error);
+    return {
+      ok: false,
+      response: json(
+        503,
+        { error: 'AI_BUDGET_UNAVAILABLE', message: 'AI 사용량을 확인할 수 없어 요청을 처리하지 않았습니다. 잠시 후 다시 시도해 주세요.' },
+        quotaHeaders({ remaining: 0, siteRemaining: 0 }),
+      ),
+    };
+  }
+  if (result.ok) return { ok: true, quota: result };
+  const site = result.reason === 'site';
+  if (site) console.warn(JSON.stringify({ event: 'ai_site_cap_reached', cap: AI_DAILY_CALL_CAP }));
+  return {
+    ok: false,
+    response: json(
+      429,
+      {
+        error: site ? 'AI_SITE_DAILY_CAP' : 'AI_DAILY_LIMIT',
+        message: site
+          ? '오늘 사이트 전체의 AI 사용 한도에 도달했습니다. 내일(UTC 0시) 다시 시도해 주세요. 다른 실험은 그대로 이용할 수 있습니다.'
+          : `오늘의 AI 분석 한도(${AI_DAILY_LIMIT}회)를 모두 사용했습니다. 내일(UTC 0시) 다시 시도해 주세요.`,
+      },
+      { ...quotaHeaders(result), 'Retry-After': String(secondsUntilUtcMidnight()) },
+    ),
+  };
+}
+
+/** Fallbacks and retries cost money too, so each one is booked against the site cap first. */
+async function takeExtraCall(env: AiEnv): Promise<boolean> {
+  try {
+    return await budgetStub(env).takeCall();
+  } catch (error) {
+    logBudgetError(error);
+    return false;
+  }
 }
 
 // ───────────────────────────── Gemini helpers ─────────────────────────────
@@ -460,6 +506,7 @@ const ATTEMPT_PLAN = [
 ] as const;
 
 async function runWithFallback<T>(
+  env: AiEnv,
   run: (model: string, signal: AbortSignal) => Promise<{ value: T; usage: TokenUsage | null }>,
   problems: (value: T) => number = () => 0,
 ): Promise<RunResult<T>> {
@@ -471,6 +518,8 @@ async function runWithFallback<T>(
 
   for (const step of ATTEMPT_PLAN) {
     if (step.onlyAfterTransient && (best || !isTransient(lastError))) break;
+    // The first call was booked by reserveAnalysis.
+    if (attempts.length > 0 && !(await takeExtraCall(env))) break;
     if (step.backoffMs) await new Promise((r) => setTimeout(r, step.backoffMs));
     const model = step.model;
     const t0 = Date.now();
@@ -717,7 +766,7 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
   const cached = await cacheGet(cacheKey);
   if (cached) {
     // Cache hits don't call the LLM and don't consume the daily quota.
-    const quota = await readQuota(ip);
+    const quota = await readQuota(env, ip);
     const data = JSON.parse(cached) as CachedRecommendation;
     const telemetry: Telemetry = {
       requestId,
@@ -736,17 +785,15 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
     return json(200, { ...data, cached: true, telemetry }, { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) });
   }
 
-  const before = await readQuota(ip);
-  if (before.remaining <= 0) return quotaExceeded(before);
-  if (!env.GEMINI_API_KEY) {
-    return json(503, { error: 'AI_NOT_CONFIGURED', message: 'GEMINI_API_KEY 시크릿이 설정되지 않았습니다.' }, quotaHeaders(before));
-  }
-  const quota = await consumeQuota(ip);
+  const reserved = await reserveAnalysis(env, ip);
+  if (!reserved.ok) return reserved.response;
+  const { quota } = reserved;
 
   const ai = client(env);
   let result: RunResult<{ recommendation: Recommendation; grounding: GroundingReport }>;
   try {
     result = await runWithFallback(
+      env,
       async (model, signal) => {
         const response = await ai.models.generateContent({
           model,
@@ -757,6 +804,7 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
             responseMimeType: 'application/json',
             responseJsonSchema: RECOMMENDATION_JSON_SCHEMA,
             temperature: 0.2,
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
           },
         });
         let raw: unknown;
@@ -853,7 +901,7 @@ async function handleConsult(request: Request, env: AiEnv, ctx: AiContext, ip: s
   // Layer 1: 0-token deterministic guard (no quota deduction, no LLM call).
   const precheck = precheckConsultMessages(parsed.data.messages);
   if (!precheck.ok) {
-    const quota = await readQuota(ip);
+    const quota = await readQuota(env, ip);
     const telemetry: Telemetry = {
       requestId,
       endpoint: 'consult',
@@ -890,7 +938,7 @@ async function handleConsult(request: Request, env: AiEnv, ctx: AiContext, ip: s
   const cacheKey = `consult/${CONSULT_PROMPT_VERSION}/${await sha256Hex(canonicalJson(cacheInput))}`;
   const cached = await cacheGet(cacheKey);
   if (cached) {
-    const quota = await readQuota(ip);
+    const quota = await readQuota(env, ip);
     const data = JSON.parse(cached) as CachedConsultation;
     const grounding = data.status === 'recommend' ? data.grounding : null;
     const telemetry: Telemetry = {
@@ -910,17 +958,15 @@ async function handleConsult(request: Request, env: AiEnv, ctx: AiContext, ip: s
     return json(200, { ...data, cached: true, telemetry }, { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) });
   }
 
-  const before = await readQuota(ip);
-  if (before.remaining <= 0) return quotaExceeded(before);
-  if (!env.GEMINI_API_KEY) {
-    return json(503, { error: 'AI_NOT_CONFIGURED', message: 'GEMINI_API_KEY 시크릿이 설정되지 않았습니다.' }, quotaHeaders(before));
-  }
-  const quota = await consumeQuota(ip);
+  const reserved = await reserveAnalysis(env, ip);
+  if (!reserved.ok) return reserved.response;
+  const { quota } = reserved;
 
   const ai = client(env);
   let result: RunResult<ConsultResultPayload>;
   try {
     result = await runWithFallback<ConsultResultPayload>(
+      env,
       async (model, signal) => {
         const response = await ai.models.generateContent({
           model,
@@ -1129,7 +1175,7 @@ async function handleDiagnose(request: Request, env: AiEnv, ctx: AiContext, ip: 
   const cacheKey = `diagnose/${PROMPT_VERSION}/${await sha256Hex(canonicalJson(parsed.data))}`;
   const cachedRaw = await cacheGet(cacheKey);
   if (cachedRaw) {
-    const quota = await readQuota(ip);
+    const quota = await readQuota(env, ip);
     const cached = JSON.parse(cachedRaw) as CachedDiagnosis;
     const telemetry: Telemetry = {
       requestId,
@@ -1157,12 +1203,9 @@ async function handleDiagnose(request: Request, env: AiEnv, ctx: AiContext, ip: 
     return sseResponse(sse.readable, { ...quotaHeaders(quota), ...telemetryHeaders(telemetry) });
   }
 
-  const before = await readQuota(ip);
-  if (before.remaining <= 0) return quotaExceeded(before);
-  if (!env.GEMINI_API_KEY) {
-    return json(503, { error: 'AI_NOT_CONFIGURED', message: 'GEMINI_API_KEY 시크릿이 설정되지 않았습니다.' }, quotaHeaders(before));
-  }
-  const quota = await consumeQuota(ip);
+  const reserved = await reserveAnalysis(env, ip);
+  if (!reserved.ok) return reserved.response;
+  const { quota } = reserved;
 
   const ai = client(env);
   type Chunk = { text?: string; usageMetadata?: Parameters<typeof usageFrom>[0] };
@@ -1170,11 +1213,11 @@ async function handleDiagnose(request: Request, env: AiEnv, ctx: AiContext, ip: 
   try {
     // Fallback applies to opening the stream (where 404/429 surface).
     // The timeout only guards opening the stream; once open it is cleared and streaming continues.
-    started = await runWithFallback(async (model, signal) => ({
+    started = await runWithFallback(env, async (model, signal) => ({
       value: (await ai.models.generateContentStream({
         model,
         contents: diagnosePrompt(parsed.data),
-        config: { abortSignal: signal, systemInstruction: SYSTEM_INSTRUCTION, temperature: 0.4 },
+        config: { abortSignal: signal, systemInstruction: SYSTEM_INSTRUCTION, temperature: 0.4, maxOutputTokens: MAX_OUTPUT_TOKENS },
       })) as AsyncGenerator<Chunk>,
       usage: null,
     }));
@@ -1256,7 +1299,7 @@ export async function handleAiRequest(request: Request, env: AiEnv, ctx: AiConte
   const response = await routeAi(request, env, ctx, ip, pathname);
   // Every AI response carries the remaining daily quota.
   if (!response.headers.has('X-RateLimit-Remaining')) {
-    const quota = await readQuota(ip);
+    const quota = await readQuota(env, ip);
     for (const [k, v] of Object.entries(quotaHeaders(quota))) response.headers.set(k, v);
   }
   return response;
@@ -1265,7 +1308,7 @@ export async function handleAiRequest(request: Request, env: AiEnv, ctx: AiConte
 async function routeAi(request: Request, env: AiEnv, ctx: AiContext, ip: string, pathname: string): Promise<Response> {
   if (pathname === '/api/ai/quota') {
     if (request.method !== 'GET' && request.method !== 'HEAD') return json(405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET' });
-    const quota = await readQuota(ip);
+    const quota = await readQuota(env, ip);
     return json(200, { limit: AI_DAILY_LIMIT, remaining: quota.remaining, models: { primary: PRIMARY_MODEL, fallback: FALLBACK_MODEL } }, quotaHeaders(quota));
   }
 

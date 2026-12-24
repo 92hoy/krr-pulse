@@ -1,14 +1,23 @@
 // Same config for when Workers Builds uses `frontend` as the root directory.
 {
   "name": "krr-pulse",
-  "main": "../worker/index.ts",
+  "main": "../worker/entry.ts",
   "compatibility_date": "2026-12-07",
   "build": {
     // The Worker (../worker) imports @google/genai and zod from the root package.
     "command": "npm ci && npm --prefix .. ci && npm run build"
   },
   // Needed by `wrangler preview`, which Workers Builds runs for non-production branches.
-  "previews": {},
+  "previews": {
+    "durable_objects": {
+      "bindings": [{ "name": "AI_BUDGET", "class_name": "AiBudgetObject" }]
+    }
+  },
+  // Daily AI usage counters (worker/aiBudget.ts). SQLite-backed, so it works on the Workers Free plan.
+  "durable_objects": {
+    "bindings": [{ "name": "AI_BUDGET", "class_name": "AiBudgetObject" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AiBudgetObject"] }],
   "observability": {
     "enabled": true,
     "traces": {
