@@ -107,7 +107,7 @@ UI 컴포넌트 ─┤                                                          
             └── ArenaTransport ─┬─ LIVE : REST 명령 + SSE(/api/events) ── Spring Boot ── Kafka / Redis / RabbitMQ
                                 └─ DEMO : demoSimulationEngine (브라우저 내장, 동일 이벤트 스키마)
 
-AI 탭 ── POST /api/ai/* ── Cloudflare Worker ─ WAF · Rate Limit · IP당 일일 한도 · 캐시
+AI 탭 ── POST /api/ai/* ── Cloudflare Worker ─ WAF · Rate Limit · IP당/전체 일일 한도 · 캐시
                                   │
                                   ├─ 프롬프트 + 실측 벤치마크 표(id 포함) ──▶ Gemini (주 모델 → 실패/근거 미달 시 보조 모델)
                                   ├─ JSON 스키마 + Zod 검증 · 인용 id → 실측 수치 치환
@@ -171,7 +171,8 @@ GitHub Actions의 **AI advisor eval** 워크플로(수동 실행)로도 돌릴 �
 <!-- /eval-result -->
 
 - 모델: `PRIMARY_MODEL`(`gemini-4-hydrogen`) 실패(429 포함) 시 `FALLBACK_MODEL`(`gemini-3.5-flash-lite`)로 자동 재시도 (`worker/ai.ts` 상단 상수)
-- IP당 하루 15회(LLM 호출 기준, 캐시 응답은 차감 없음), 모든 응답에 `X-RateLimit-Remaining`, AI 페이지 상단에 남은 일일 쿼터(`GET /api/ai/quota`) 표시
+- **비용 상한** ([`worker/aiBudget.ts`](worker/aiBudget.ts)): IP당 하루 15회 분석 + 사이트 전체 하루 50회 Gemini 호출(보조 모델 · 재시도 포함). Durable Object 한 곳에서 세므로 재시작이나 동시 요청으로 우회할 수 없고, 카운터에 접근할 수 없으면 Gemini를 호출하지 않습니다. 호출당 출력 토큰도 제한합니다
+- 캐시 응답은 한도 차감 없음, 모든 응답에 `X-RateLimit-Remaining`, AI 페이지 상단에 남은 일일 쿼터(`GET /api/ai/quota`) 표시
 - 실시간 벤치마크 결과 하단의 **현재 지표로 AI 병목 진단받기 →** 버튼이 화면 수치를 AI 탭으로 넘깁니다.
 - 추천은 검증이 끝난 뒤에만 보여 주려고 스트리밍하지 않고, 긴 리포트인 진단만 스트리밍합니다.
 
@@ -257,7 +258,7 @@ krr-pulse/
 
 - **LLM이 숫자를 지어내는 문제** — 프롬프트로 "지어내지 마"라고만 하면 막을 수 없었습니다. 그래서 모델은 근거 *id*만 고르고 숫자는 서버가 채우게 했고, 자유 문장 속 수치는 정규식으로 뽑아 데이터와 대조합니다. 설정값(`linger.ms=5`)은 측정치가 아니므로 코드 표기로 쓰게 해서 검증 대상에서 뺐습니다.
 - **스트리밍 vs 검증** — 추천은 검증을 통과한 뒤에만 보여 주려고 스트리밍하지 않고, 긴 진단 리포트만 SSE로 흘린 뒤 마지막에 검증 결과를 붙였습니다. 캐시 응답도 같은 SSE 프로토콜로 재생해 클라이언트 코드를 하나로 유지했습니다.
-- **무료 인프라에서의 비용 통제** — KV 없이 `caches.default` + 인-isolate 메모리로 캐시와 IP당 일일 한도를 구현하고, 캐시 응답은 한도를 차감하지 않게 했습니다.
+- **무료 인프라에서의 비용 통제** — 캐시는 `caches.default` + 인-isolate 메모리로 충분했지만, 한도까지 거기에 두니 isolate가 바뀌면 횟수가 초기화되고 전체 상한도 없었습니다. 그래서 한도는 무료 플랜에서도 쓸 수 있는 SQLite Durable Object로 옮겨 IP당 한도와 사이트 전체 상한을 한 번에 원자적으로 차감합니다.
 - **벤치마크 해석** — HTTP 50 VU 조건에서는 인입이 병목이라 처리량은 비슷하고 차이는 지연에서 드러났습니다. 화면과 AI 모두 이 실측값만 근거로 쓰도록 표를 한 곳([`shared/benchmarkFacts.ts`](shared/benchmarkFacts.ts))에 모았습니다.
 
 <sub>공개 사이트는 Cloudflare Workers(무료)에서 DEMO 모드로 동작하고, 실제 브로커 스택은 비용 없이 로컬 Docker에서만 실행합니다. AI 기능은 Gemini API 키를 Worker 시크릿으로만 보관합니다.</sub>

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import worker, { type Env } from './index.ts';
-import { AI_DAILY_LIMIT, FALLBACK_MODEL, PRIMARY_MODEL } from './ai.ts';
+import { FALLBACK_MODEL, PRIMARY_MODEL } from './ai.ts';
+import { AI_DAILY_CALL_CAP, AI_DAILY_LIMIT } from './aiBudget.ts';
+import { memoryBudget } from './memoryBudget.ts';
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -9,7 +11,13 @@ const env: Env = {
   ASSETS: { fetch: async () => new Response('ok') },
   RATE_LIMITER: { limit: async () => ({ success: true }) },
   GEMINI_API_KEY: 'test-key',
+  AI_BUDGET: memoryBudget(),
 };
+
+// Each test starts with unused daily limits.
+test.beforeEach(() => {
+  env.AI_BUDGET = memoryBudget();
+});
 
 const RECOMMENDATION = {
   recommendedBroker: 'Apache Kafka',
@@ -256,6 +264,44 @@ test(`daily limit: the ${AI_DAILY_LIMIT + 1}th LLM call from one IP gets 429`, a
   const blocked = await worker.fetch(post('/api/ai/diagnose', input(999), ip), env);
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get('X-RateLimit-Remaining'), '0');
+  globalThis.fetch = realFetch;
+});
+
+const recommendInput = (expectedTps: number) => ({ expectedTps, strictOrdering: true, messageLossTolerance: 'none', opsOverhead: 'dedicated' });
+
+test('daily limit: parallel requests from one IP cannot slip past it', async () => {
+  mockGemini({ primary: RECOMMENDATION });
+  const own = { ...env, AI_BUDGET: memoryBudget() };
+  const res = await Promise.all(Array.from({ length: 30 }, (_, i) => worker.fetch(post('/api/ai/recommend', recommendInput(20_000 + i), '198.51.100.60'), own)));
+  assert.equal(res.filter((r) => r.status === 200).length, AI_DAILY_LIMIT);
+  assert.equal(res.filter((r) => r.status === 429).length, 30 - AI_DAILY_LIMIT);
+  assert.equal(calls.length, AI_DAILY_LIMIT);
+  globalThis.fetch = realFetch;
+});
+
+test('site cap: rotating IPs cannot push Gemini calls past it, fallbacks included', async () => {
+  // Primary 404s, so every answer costs two calls.
+  mockGemini();
+  const own = { ...env, AI_BUDGET: memoryBudget() };
+  let last: Response | null = null;
+  for (let i = 0; i < AI_DAILY_CALL_CAP; i += 1) last = await worker.fetch(post('/api/ai/recommend', recommendInput(30_000 + i), `203.0.113.${i}`), own);
+  assert.equal(calls.length, AI_DAILY_CALL_CAP);
+  assert.equal(last!.status, 429);
+  assert.equal(((await last!.json()) as { error: string }).error, 'AI_SITE_DAILY_CAP');
+  const quota = await worker.fetch(new Request('https://krr-pulse.example.com/api/ai/quota', { headers: { 'user-agent': UA, 'cf-connecting-ip': '203.0.113.250' } }), own);
+  assert.equal(quota.headers.get('X-RateLimit-Remaining'), '0');
+  globalThis.fetch = realFetch;
+});
+
+test('fail closed: no Gemini call when the usage counters are missing or broken', async () => {
+  mockGemini({ primary: RECOMMENDATION });
+  const broken = { getByName: () => { throw new Error('durable object unavailable'); } };
+  for (const AI_BUDGET of [undefined, broken]) {
+    const res = await worker.fetch(post('/api/ai/recommend', recommendInput(40_000), '198.51.100.61'), { ...env, AI_BUDGET });
+    assert.equal(res.status, 503);
+    assert.equal(((await res.json()) as { error: string }).error, 'AI_BUDGET_UNAVAILABLE');
+  }
+  assert.equal(calls.length, 0);
   globalThis.fetch = realFetch;
 });
 

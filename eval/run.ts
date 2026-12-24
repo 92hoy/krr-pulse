@@ -40,10 +40,12 @@ async function makeFetcher(): Promise<Fetcher> {
   }
   if (!process.env.GEMINI_API_KEY) throw new Error('--local needs GEMINI_API_KEY in the environment');
   const { default: worker } = await import('../worker/index.ts');
+  const { memoryBudget } = await import('../worker/memoryBudget.ts');
   const env = {
     ASSETS: { fetch: async () => new Response('not found', { status: 404 }) },
     RATE_LIMITER: { limit: async () => ({ success: true }) },
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    AI_BUDGET: memoryBudget(),
   };
   const pending: Promise<unknown>[] = [];
   return async (path, body) => {
