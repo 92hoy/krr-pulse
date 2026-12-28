@@ -238,10 +238,10 @@ krr-pulse/
 ├── backend/                            # Spring Boot 4 (Java 21) 프로듀서/컨슈머 · SSE 중계 → backend/README.md
 ├── docker/docker-compose.yml           # Kafka KRaft · Redis · RabbitMQ 로컬 스택
 ├── load-test/                          # k6 부하 테스트 스크립트 · 실측 결과 → load-test/RESULTS.md
-├── worker/                             # Cloudflare Workers 엣지 WAF(5) · Rate Limiting(1) · AI API · 근거 검증 · 0토큰 오프토픽 가드레일(consultGuard.ts) · 테스트
+├── worker/                             # Cloudflare Workers 엣지 WAF(5) · Rate Limiting(1) · AI API · 근거 검증 · 0토큰 오프토픽 가드레일(consultGuard.ts) · 일일 한도 카운터(aiBudget.ts · aiBudgetObject.ts, Durable Object) · 테스트
 ├── shared/benchmarkFacts.ts            # AI가 인용할 수 있는 실측 벤치마크 표 (Worker · 프론트 공용)
 ├── eval/                               # AI 어드바이저 평가셋 10문항 · 채점 스크립트
-└── wrangler.jsonc                      # Cloudflare Workers 배포 · Assets · Rate Limiting 설정
+└── wrangler.jsonc                      # Cloudflare Workers 배포 · Assets · Rate Limiting · Durable Object 설정
 ```
 
 ## 🛣️ 로드맵
@@ -253,6 +253,7 @@ krr-pulse/
 - [x] **Step 5** — Gemini AI 아키텍처 어드바이저 (구조화 출력 · 모델 폴백 · IP당 일일 한도 · 캐시 · SSE 스트리밍)
 - [x] **Step 6** — LLM 품질: 실측 근거 인용 강제 · 수치 근거 검증/재생성 · 관측성 · 10문항 평가셋
 - [x] **Step 7** — 입문자용 '쉽게 보기(Easy Guide)' · 탭형 개요/실무 가이드 · 대화형 AI 상담(`POST /api/ai/consult`) & 일일 쿼터 표시 · 포트폴리오 소개 첫 화면(`IntroPage`)
+- [x] **Step 8** — AI 비용 상한을 Durable Object로 이전: IP당 하루 15회 · 사이트 전체 하루 50회 호출 · 카운터 장애 시 호출 차단
 
 ## 💡 만들면서 고민한 것
 

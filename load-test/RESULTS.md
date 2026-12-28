@@ -5,8 +5,8 @@ Every number below is from a real run of `./load-test/run-all.sh`. The raw outpu
 
 **Environment:** cloud Linux container, 4 vCPU (Intel Xeon @ 2.10GHz), 15 GB RAM. Kafka 3.9.1
 (KRaft), Redis 7.4, RabbitMQ 4.1 in Docker on the same host; backend on Java 21; k6 v2.4.0.
-This is **not** the Apple M-series / 16 GB machine the spec mentions. Run the script on your own
-machine and replace these numbers before putting them in the root README.
+This is **not** the Apple M-series / 16 GB machine the spec mentions. The root README quotes the
+numbers from section 1; run the script on your own machine to compare.
 
 Settings: 2,000 orders, 8 publisher threads per broker, 32 consumer workers per broker.
 
