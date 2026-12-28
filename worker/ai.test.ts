@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import worker, { type Env } from './index.ts';
-import { FALLBACK_MODEL, PRIMARY_MODEL, resetPrimaryCooldown } from './ai.ts';
+import { FALLBACK_MODEL, PRIMARY_MODEL } from './ai.ts';
 import { AI_DAILY_CALL_CAP, AI_DAILY_LIMIT } from './aiBudget.ts';
 import { memoryBudget } from './memoryBudget.ts';
 
@@ -14,9 +14,8 @@ const env: Env = {
   AI_BUDGET: memoryBudget(),
 };
 
-// Each test starts with unused daily limits and a primary model that is not cooling down.
+// Each test starts with unused daily limits.
 test.beforeEach(() => {
-  resetPrimaryCooldown();
   env.AI_BUDGET = memoryBudget();
 });
 
@@ -140,14 +139,33 @@ test('recommend: falls back, validates with Zod, attaches cited facts, then serv
   globalThis.fetch = realFetch;
 });
 
-test('recommend: an answer with an ungrounded number is regenerated on the fallback model', async () => {
-  mockGemini({ primary: HALLUCINATED, fallback: RECOMMENDATION });
-  const res = await worker.fetch(post('/api/ai/recommend', { expectedTps: 3000, strictOrdering: true, messageLossTolerance: 'none', opsOverhead: 'dedicated' }, '198.51.100.6'), env);
+/** Fake Gemini that gives each call the next reply; a number is an HTTP error status, 'hang' never answers. */
+function mockReplies(replies: unknown[]) {
+  calls = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const reply = replies[calls.length];
+    calls.push(String(input instanceof Request ? input.url : input));
+    if (reply === 'hang') {
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      });
+    }
+    if (typeof reply === 'number') {
+      return new Response(JSON.stringify({ error: { code: reply, message: 'busy' } }), { status: reply, headers: { 'Content-Type': 'application/json' } });
+    }
+    return geminiJson(reply);
+  }) as typeof fetch;
+}
+
+const attemptsOf = (b: RecommendBody) => b.telemetry.attempts.map((a) => [a.model, a.outcome]);
+
+test('recommend: an answer with an ungrounded number is regenerated once on the same fast model', async () => {
+  mockReplies([HALLUCINATED, RECOMMENDATION]);
+  const res = await worker.fetch(post('/api/ai/recommend', recommendInput(3000), '198.51.100.6'), env);
   const body = (await res.json()) as RecommendBody;
   assert.equal(res.status, 200);
-  assert.equal(body.model, FALLBACK_MODEL);
   assert.equal(body.grounding.status, 'verified');
-  assert.deepEqual(body.telemetry.attempts.map((x) => x.outcome), ['ungrounded', 'ok']);
+  assert.deepEqual(attemptsOf(body), [[PRIMARY_MODEL, 'ungrounded'], [PRIMARY_MODEL, 'ok']]);
   // Quota is charged once per user request, not per regeneration.
   assert.equal(res.headers.get('X-RateLimit-Remaining'), String(AI_DAILY_LIMIT - 1));
   globalThis.fetch = realFetch;
@@ -166,68 +184,51 @@ test('recommend: if every model invents numbers, the answer is flagged and not c
   globalThis.fetch = realFetch;
 });
 
-test('recommend: a transient 429 on the fallback gets one retry after a short backoff', async () => {
-  calls = [];
-  let fallbackHits = 0;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = String(input instanceof Request ? input.url : input);
-    calls.push(url);
-    const busy = url.includes(PRIMARY_MODEL) || (fallbackHits += 1) === 1;
-    if (busy) {
-      return new Response(JSON.stringify({ error: { code: 429, message: 'quota', status: 'RESOURCE_EXHAUSTED' } }), {
-        status: 429,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-    return geminiJson(RECOMMENDATION);
-  }) as typeof fetch;
-  const res = await worker.fetch(post('/api/ai/recommend', { expectedTps: 9, strictOrdering: true, messageLossTolerance: 'none', opsOverhead: 'minimal' }, '198.51.100.10'), env);
-  const body = (await res.json()) as RecommendBody;
+test('recommend: a busy primary gets one retry after a short backoff', async () => {
+  mockReplies([503, RECOMMENDATION]);
+  const res = await worker.fetch(post('/api/ai/recommend', recommendInput(9), '198.51.100.10'), env);
   assert.equal(res.status, 200);
-  assert.deepEqual(body.telemetry.attempts.map((a) => a.outcome), ['error', 'error', 'ok']);
+  assert.deepEqual(attemptsOf((await res.json()) as RecommendBody), [[PRIMARY_MODEL, 'error'], [PRIMARY_MODEL, 'ok']]);
   globalThis.fetch = realFetch;
 });
 
-test('recommend: a hanging primary model is cut off after 12s, then skipped for the next visitor', async (t) => {
+test('recommend: the fallback model answers when the primary stays busy', async () => {
+  mockReplies([503, 429, RECOMMENDATION]);
+  const res = await worker.fetch(post('/api/ai/recommend', recommendInput(10), '198.51.100.12'), env);
+  assert.equal(res.status, 200);
+  assert.deepEqual(attemptsOf((await res.json()) as RecommendBody), [[PRIMARY_MODEL, 'error'], [PRIMARY_MODEL, 'error'], [FALLBACK_MODEL, 'ok']]);
+  globalThis.fetch = realFetch;
+});
+
+test('recommend: a hanging call is cut off after 15s and retried', async (t) => {
   t.after(() => {
     globalThis.fetch = realFetch;
   });
-  calls = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input instanceof Request ? input.url : input);
-    calls.push(url);
-    if (!url.includes(PRIMARY_MODEL)) return geminiJson(RECOMMENDATION);
-    return new Promise<Response>((_, reject) => {
-      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
-    });
-  }) as typeof fetch;
-
+  const settle = async () => {
+    for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r));
+  };
+  mockReplies(['hang', RECOMMENDATION]);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const pending = worker.fetch(post('/api/ai/recommend', recommendInput(11), '198.51.100.11'), env);
   while (calls.length === 0) await new Promise((r) => setImmediate(r));
-  t.mock.timers.tick(11_999);
-  for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(14_999);
+  await settle();
+  t.mock.timers.tick(1_500); // passes 15s, but the backoff timer only starts then
+  await settle();
   assert.equal(calls.length, 1);
-  t.mock.timers.tick(1);
-  const slow = (await (await pending).json()) as RecommendBody;
-  assert.deepEqual(slow.telemetry.attempts.map((a) => [a.model, a.outcome]), [[PRIMARY_MODEL, 'error'], [FALLBACK_MODEL, 'ok']]);
-
-  // Cooling down: one call on the fallback, no wait for the primary.
-  calls = [];
-  const next = (await (await worker.fetch(post('/api/ai/recommend', recommendInput(12), '198.51.100.12'), env)).json()) as RecommendBody;
-  assert.deepEqual(next.telemetry.attempts.map((a) => [a.model, a.outcome]), [[FALLBACK_MODEL, 'ok']]);
-  assert.equal(calls.length, 1);
+  t.mock.timers.tick(1_500);
+  assert.deepEqual(attemptsOf((await (await pending).json()) as RecommendBody), [[PRIMARY_MODEL, 'error'], [PRIMARY_MODEL, 'ok']]);
 });
 
-test('every AI endpoint asks the primary model for low thinking and leaves room for the answer', async (t) => {
+test('every AI endpoint asks the fallback model for low thinking and leaves room for the answer', async (t) => {
   t.after(() => {
     globalThis.fetch = realFetch;
   });
-  mockGemini({ primary: RECOMMENDATION });
+  mockGemini();
   const mocked = globalThis.fetch;
   const configs: { thinkingConfig?: { thinkingLevel?: string }; maxOutputTokens?: number }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).includes(PRIMARY_MODEL)) configs.push((JSON.parse(String(init?.body)) as { generationConfig: (typeof configs)[number] }).generationConfig);
+    if (String(input).includes(FALLBACK_MODEL)) configs.push((JSON.parse(String(init?.body)) as { generationConfig: (typeof configs)[number] }).generationConfig);
     return mocked(input, init);
   }) as typeof fetch;
   const metric = { throughputTps: 77, p99LatencyMs: 7, payloadBytes: 7 };

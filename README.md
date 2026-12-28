@@ -109,7 +109,7 @@ UI 컴포넌트 ─┤                                                          
 
 AI 탭 ── POST /api/ai/* ── Cloudflare Worker ─ WAF · Rate Limit · IP당/전체 일일 한도 · 캐시
                                   │
-                                  ├─ 프롬프트 + 실측 벤치마크 표(id 포함) ──▶ Gemini (주 모델 → 실패/근거 미달 시 보조 모델)
+                                  ├─ 프롬프트 + 실측 벤치마크 표(id 포함) ──▶ Gemini (주 모델 → 실패/근거 미달 시 재시도 → 보조 모델)
                                   ├─ JSON 스키마 + Zod 검증 · 인용 id → 실측 수치 치환
                                   ├─ 근거 검증 (숫자+단위 ↔ 실측 표 · 입력값)
                                   └─ telemetry (지연 · TTFT · 토큰 · 캐시 · 모델) → 응답 · Server-Timing · Workers Logs
@@ -142,7 +142,7 @@ AI 탭 ── POST /api/ai/* ── Cloudflare Worker ─ WAF · Rate Limit · I
 
 - **근거 인용 강제** — 추천 응답은 `evidence[]`에 실측 벤치마크 표([`shared/benchmarkFacts.ts`](shared/benchmarkFacts.ts), 출처 `load-test/RESULTS.md`)의 항목 id를 2개 이상 인용해야 합니다. id는 JSON 스키마 `enum` + Zod로 강제되고, **화면의 숫자는 서버가 표에서 채우므로 모델이 지어낼 수 없습니다.**
 - **수치 검증** — [`worker/grounding.ts`](worker/grounding.ts)가 답변 속 "숫자 + 단위"(TPS · ms · 초 · 건 · %)를 모두 뽑아 모델에 준 데이터(실측 표 · 사용자 입력 · 그 차이)와 대조합니다. 코드 표기(`` `acks=all` ``)는 제안값이라 제외합니다.
-- **거부 · 재생성** — 근거 없는 수치가 나오면 보조 모델로 한 번 재생성하고, 그래도 남으면 경고 배지와 함께 보여 주되 캐시에 넣지 않습니다. 진단 스트림은 끝난 뒤 `grounding` 이벤트로 검증 결과를 보냅니다.
+- **거부 · 재생성** — 근거 없는 수치가 나오면 한 번 재생성하고, 그래도 남으면 경고 배지와 함께 보여 주되 캐시에 넣지 않습니다. 진단 스트림은 끝난 뒤 `grounding` 이벤트로 검증 결과를 보냅니다.
 
 **관측성** — 요청마다 `telemetry`(Worker 총 지연 · LLM 대기 · 첫 토큰 TTFT · 입력/출력 토큰 · 캐시 HIT/MISS · 모델 · 폴백 시도)를 응답과 `Server-Timing` 헤더로 돌려주고, UI 결과 하단에 한 줄로 표시하며, Workers Logs에 `ai_call` JSON 한 줄로 남깁니다.
 
@@ -166,11 +166,12 @@ GitHub Actions의 **AI advisor eval** 워크플로(수동 실행)로도 돌릴 �
 | 4 | 4/10 | 캐시를 비우자 드러난 문제: 주 모델 20초 제한이 너무 짧아 약한 보조 모델이 대부분 응답 |
 | 5 | 9/10 | 주 모델 예산 50초, 추천 판단 기준(루브릭), 진단 이상치를 서버가 먼저 계산해 전달 |
 | 6 | **10/10** | 판단 기준에서 규모를 가장 먼저 보도록 수정 (100만 TPS가 Redis로 가던 문제) |
+| 7 | **10/10** | 2026-12-28, 10문항 모두 `gemini-3.5-flash-lite`가 답함. 이 결과로 이 모델을 주 모델로 변경 (6문항과 4문항으로 나눠 로컬에서 실행) |
 
 > LLM 응답은 실행마다 달라질 수 있어 한 번의 점수보다 추세로 봐 주세요. 판단 기준은 평가 실패를 보고 다듬었기 때문에, 평가셋에 과적합되지 않도록 문항이 아닌 일반 원칙(규모 → 내구성 · 순서 → 운영 여력 → 지연) 형태로만 넣었습니다.
 <!-- /eval-result -->
 
-- 모델: `PRIMARY_MODEL`(`gemini-helium`, 사고 수준 `LOW`)이 12초 안에 답하지 못하거나 실패(429 · 5xx 포함)하면 `FALLBACK_MODEL`(`gemini-3.5-flash-lite`)로 넘어갑니다. 과부하 · 시간 초과로 실패한 뒤 10분 동안은 주 모델을 건너뛰어, 다음 방문자가 다시 기다리거나 호출 한도를 두 배로 쓰지 않게 합니다 (isolate 단위, `worker/ai.ts`의 `ATTEMPT_PLAN`)
+- 모델: `PRIMARY_MODEL`(`gemini-3.5-flash-lite`)이 먼저 답합니다. 과부하 · 시간 초과 · 검증 실패면 같은 모델로 한 번 더 시도하고, 그래도 답이 없을 때만 `FALLBACK_MODEL`(`gemini-helium`, 사고 수준 `LOW`)을 부릅니다. 무료 등급에서 상위 모델을 먼저 불러 보니 실사이트 요청 15건 중 상위 모델이 답한 것은 없었고, 과부하(503)나 시간 초과를 기다리는 시간만 늘었기 때문입니다 (2026-12-28, `worker/ai.ts`의 `ATTEMPT_PLAN`)
 - **비용 상한** ([`worker/aiBudget.ts`](worker/aiBudget.ts)): IP당 하루 15회 분석 + 사이트 전체 하루 50회 Gemini 호출(보조 모델 · 재시도 포함). Durable Object 한 곳에서 세므로 재시작이나 동시 요청으로 우회할 수 없고, 카운터에 접근할 수 없으면 Gemini를 호출하지 않습니다. 호출당 출력 토큰도 제한합니다
 - 캐시 응답은 한도 차감 없음, 모든 응답에 `X-RateLimit-Remaining`, AI 페이지 상단에 남은 일일 쿼터(`GET /api/ai/quota`) 표시
 - 실시간 벤치마크 결과 하단의 **현재 지표로 AI 병목 진단받기 →** 버튼이 화면 수치를 AI 탭으로 넘깁니다.
