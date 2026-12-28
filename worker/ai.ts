@@ -9,7 +9,7 @@
  * Guardrails: the recommender must cite fact ids from shared/benchmarkFacts.ts
  * (the server fills in the numbers), and every "number + unit" claim in free
  * text is checked against the data the model was given (worker/grounding.ts).
- * An answer with unverifiable numbers is regenerated once on the fallback model
+ * An answer with unverifiable numbers is regenerated once
  * and, if still flagged, returned with the flags shown and never cached.
  *
  * Usage limits are counted in a Durable Object (worker/aiBudget.ts); without it no Gemini call is made.
@@ -52,15 +52,18 @@ import {
 
 // ───────────────────────────── Model constants ─────────────────────────────
 
-export const PRIMARY_MODEL = 'gemini-helium';
-export const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
-
 /**
- * The primary model thinks at HIGH unless told otherwise, which alone can take tens of seconds.
- * The fallback already defaults to its fastest level.
+ * Chosen by measurement on the free tier (2026-12-28): with a larger model first (gemini-4-hydrogen,
+ * then gemini-helium), flash-lite still ended up answering all 15 live requests, because the larger one
+ * was overloaded (503) or timed out. It needed 2-4s per call and passed all 10 eval cases, so putting
+ * a larger model first only added a wait and a second call.
  */
+export const PRIMARY_MODEL = 'gemini-3.5-flash-lite';
+export const FALLBACK_MODEL = 'gemini-helium';
+
+/** gemini-helium thinks at HIGH unless told otherwise. The primary already defaults to its fastest level. */
 function thinkingFor(model: string): ThinkingConfig | undefined {
-  return model === PRIMARY_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined;
+  return model === FALLBACK_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined;
 }
 
 // ───────────────────────────── Limits ─────────────────────────────
@@ -496,46 +499,23 @@ function isTransient(error: unknown): boolean {
   return error instanceof Error && /abort|timeout/i.test(`${error.name} ${error.message}`);
 }
 
-interface AttemptStep {
-  model: string;
-  timeoutMs: number;
-  backoffMs: number;
-  onlyAfterTransient: boolean;
-}
-
 /**
- * Attempt plan: the primary model gets a short time budget so a slow or overloaded model can't hold
- * the request; the fallback (normally 2-4s) gets one extra try after a short backoff when the failure
- * was transient (429 / 5xx / timeout). The budget covers the call (or opening a stream), not streaming.
+ * Attempt plan. The second try stays on the fast model: it covers a busy moment (429 / 5xx / timeout)
+ * and answers that failed validation or grounding. The fallback model is only for having no answer at
+ * all, because it is slow to fail when overloaded. Each budget covers the call (or opening a stream),
+ * not streaming.
  */
-const ATTEMPT_PLAN: readonly AttemptStep[] = [
-  { model: PRIMARY_MODEL, timeoutMs: 12_000, backoffMs: 0, onlyAfterTransient: false },
-  { model: FALLBACK_MODEL, timeoutMs: 15_000, backoffMs: 0, onlyAfterTransient: false },
-  { model: FALLBACK_MODEL, timeoutMs: 15_000, backoffMs: 1_500, onlyAfterTransient: true },
-];
-
-/** Used while the primary model is cooling down; the second try also covers an ungrounded answer. */
-const COOLDOWN_PLAN: readonly AttemptStep[] = [
-  { model: FALLBACK_MODEL, timeoutMs: 15_000, backoffMs: 0, onlyAfterTransient: false },
-  { model: FALLBACK_MODEL, timeoutMs: 15_000, backoffMs: 1_500, onlyAfterTransient: false },
-];
+const ATTEMPT_PLAN = [
+  { model: PRIMARY_MODEL, timeoutMs: 15_000, step: 'first' },
+  { model: PRIMARY_MODEL, timeoutMs: 15_000, step: 'retry' },
+  { model: FALLBACK_MODEL, timeoutMs: 12_000, step: 'fallback' },
+] as const;
+const TRANSIENT_BACKOFF_MS = 1_500;
 
 /**
- * After an overload or timeout the primary model is skipped for a while, so the next visitors don't
- * wait for it again or spend two calls of the daily site cap per answer. Kept per isolate (best effort).
- */
-const PRIMARY_COOLDOWN_MS = 10 * 60 * 1000;
-let primaryCooldownUntil = 0;
-
-/** Tests only: the cooldown is module state. */
-export function resetPrimaryCooldown(): void {
-  primaryCooldownUntil = 0;
-}
-
-/**
- * Tries the primary model, then the fallback. `problems` scores an answer (0 = accept);
- * an answer with problems (e.g. ungrounded numbers) is regenerated on the next model,
- * and the answer with the fewest problems wins if none is clean.
+ * Runs the attempt plan. `problems` scores an answer (0 = accept); an answer with problems
+ * (e.g. ungrounded numbers) is regenerated once, and the one with the fewest problems wins
+ * if none is clean.
  */
 async function runWithFallback<T>(
   env: AiEnv,
@@ -548,11 +528,13 @@ async function runWithFallback<T>(
   let best: { value: T; model: string; score: number } | null = null;
   let lastError: unknown = null;
 
-  for (const step of Date.now() < primaryCooldownUntil ? COOLDOWN_PLAN : ATTEMPT_PLAN) {
-    if (step.onlyAfterTransient && (best || !isTransient(lastError))) break;
+  for (const step of ATTEMPT_PLAN) {
+    if (step.step === 'fallback' && best) break;
+    // An API error that isn't transient (e.g. 404 unknown model) would only repeat on the same model.
+    if (step.step === 'retry' && lastError instanceof ApiError && !isTransient(lastError)) continue;
     // The first call was booked by reserveAnalysis.
     if (attempts.length > 0 && !(await takeExtraCall(env))) break;
-    if (step.backoffMs) await new Promise((r) => setTimeout(r, step.backoffMs));
+    if (step.step === 'retry' && isTransient(lastError)) await new Promise((r) => setTimeout(r, TRANSIENT_BACKOFF_MS));
     const model = step.model;
     const t0 = Date.now();
     const ctrl = new AbortController();
@@ -577,7 +559,6 @@ async function runWithFallback<T>(
       llmMs += ms;
       attempts.push({ model, outcome: 'error', ms, status: error instanceof ApiError ? error.status : undefined });
       lastError = error;
-      if (model === PRIMARY_MODEL && isTransient(error)) primaryCooldownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
       console.warn(
         JSON.stringify({
           event: 'ai_fallback',
