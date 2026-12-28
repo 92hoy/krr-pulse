@@ -170,7 +170,7 @@ GitHub Actions의 **AI advisor eval** 워크플로(수동 실행)로도 돌릴 �
 > LLM 응답은 실행마다 달라질 수 있어 한 번의 점수보다 추세로 봐 주세요. 판단 기준은 평가 실패를 보고 다듬었기 때문에, 평가셋에 과적합되지 않도록 문항이 아닌 일반 원칙(규모 → 내구성 · 순서 → 운영 여력 → 지연) 형태로만 넣었습니다.
 <!-- /eval-result -->
 
-- 모델: `PRIMARY_MODEL`(`gemini-4-hydrogen`) 실패(429 포함) 시 `FALLBACK_MODEL`(`gemini-3.5-flash-lite`)로 자동 재시도 (`worker/ai.ts` 상단 상수)
+- 모델: `PRIMARY_MODEL`(`gemini-helium`, 사고 수준 `LOW`)이 12초 안에 답하지 못하거나 실패(429 · 5xx 포함)하면 `FALLBACK_MODEL`(`gemini-3.5-flash-lite`)로 넘어갑니다. 과부하 · 시간 초과로 실패한 뒤 10분 동안은 주 모델을 건너뛰어, 다음 방문자가 다시 기다리거나 호출 한도를 두 배로 쓰지 않게 합니다 (isolate 단위, `worker/ai.ts`의 `ATTEMPT_PLAN`)
 - **비용 상한** ([`worker/aiBudget.ts`](worker/aiBudget.ts)): IP당 하루 15회 분석 + 사이트 전체 하루 50회 Gemini 호출(보조 모델 · 재시도 포함). Durable Object 한 곳에서 세므로 재시작이나 동시 요청으로 우회할 수 없고, 카운터에 접근할 수 없으면 Gemini를 호출하지 않습니다. 호출당 출력 토큰도 제한합니다
 - 캐시 응답은 한도 차감 없음, 모든 응답에 `X-RateLimit-Remaining`, AI 페이지 상단에 남은 일일 쿼터(`GET /api/ai/quota`) 표시
 - 실시간 벤치마크 결과 하단의 **현재 지표로 AI 병목 진단받기 →** 버튼이 화면 수치를 AI 탭으로 넘깁니다.

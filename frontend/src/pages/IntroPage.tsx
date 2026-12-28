@@ -85,7 +85,7 @@ const STACK_ROWS: StackRow[] = [
     summary: '자연어 워크로드 상담 · 조건 추천 · SSE 병목 진단',
     chips: [
       { label: 'Google Gemini (@google/genai)', brand: siGooglegemini, color: '#A78BFA', featured: true },
-      { label: 'gemini-4-hydrogen / 3.5-flash-lite 폴백', icon: Workflow, color: '#818CF8' },
+      { label: 'gemini-helium / 3.5-flash-lite 폴백', icon: Workflow, color: '#818CF8' },
       { label: 'Structured JSON + Zod', brand: siZod, color: '#60A5FA', featured: true },
       { label: '서버 수치 환각 검증(Grounding)', icon: ShieldCheck, color: '#34D399' },
       { label: '0토큰 오프토픽 가드레일', icon: ShieldAlert, color: '#F59E0B' },
