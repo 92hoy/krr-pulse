@@ -18,7 +18,7 @@
  * Note: `caches.default` is per data center and is a no-op on `*.workers.dev`
  * hostnames, so each lookup is backed by a small in-isolate memory map as well.
  */
-import { ApiError, GoogleGenAI } from '@google/genai';
+import { ApiError, GoogleGenAI, ThinkingLevel, type ThinkingConfig } from '@google/genai';
 import { z } from 'zod';
 import {
   AI_DAILY_CALL_CAP,
@@ -52,8 +52,16 @@ import {
 
 // ───────────────────────────── Model constants ─────────────────────────────
 
-export const PRIMARY_MODEL = 'gemini-4-hydrogen';
+export const PRIMARY_MODEL = 'gemini-helium';
 export const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
+/**
+ * The primary model thinks at HIGH unless told otherwise, which alone can take tens of seconds.
+ * The fallback already defaults to its fastest level.
+ */
+function thinkingFor(model: string): ThinkingConfig | undefined {
+  return model === PRIMARY_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined;
+}
 
 // ───────────────────────────── Limits ─────────────────────────────
 
@@ -483,28 +491,52 @@ class AttemptsError extends Error {
   }
 }
 
-/**
- * Tries the primary model, then the fallback. `problems` scores an answer (0 = accept);
- * an answer with problems (e.g. ungrounded numbers) is regenerated on the next model,
- * and the answer with the fewest problems wins if none is clean.
- */
 function isTransient(error: unknown): boolean {
   if (error instanceof ApiError) return [429, 500, 502, 503, 504].includes(error.status);
   return error instanceof Error && /abort|timeout/i.test(`${error.name} ${error.message}`);
 }
 
-/**
- * Attempt plan: the primary model gets a time budget so a slow or overloaded model can't hold the
- * request for minutes; the fallback gets one extra try after a short backoff when the failure was
- * transient (429 / 5xx / timeout). The budget covers the call (or opening a stream), not streaming.
- */
-const ATTEMPT_PLAN = [
-  // Measured: the primary model often needs 20-50s under load; cutting it at 20s handed most answers to the weaker fallback.
-  { model: PRIMARY_MODEL, timeoutMs: 50_000, backoffMs: 0, onlyAfterTransient: false },
-  { model: FALLBACK_MODEL, timeoutMs: 25_000, backoffMs: 0, onlyAfterTransient: false },
-  { model: FALLBACK_MODEL, timeoutMs: 25_000, backoffMs: 1_500, onlyAfterTransient: true },
-] as const;
+interface AttemptStep {
+  model: string;
+  timeoutMs: number;
+  backoffMs: number;
+  onlyAfterTransient: boolean;
+}
 
+/**
+ * Attempt plan: the primary model gets a short time budget so a slow or overloaded model can't hold
+ * the request; the fallback (normally 2-4s) gets one extra try after a short backoff when the failure
+ * was transient (429 / 5xx / timeout). The budget covers the call (or opening a stream), not streaming.
+ */
+const ATTEMPT_PLAN: readonly AttemptStep[] = [
+  { model: PRIMARY_MODEL, timeoutMs: 12_000, backoffMs: 0, onlyAfterTransient: false },
+  { model: FALLBACK_MODEL, timeoutMs: 15_000, backoffMs: 0, onlyAfterTransient: false },
+  { model: FALLBACK_MODEL, timeoutMs: 15_000, backoffMs: 1_500, onlyAfterTransient: true },
+];
+
+/** Used while the primary model is cooling down; the second try also covers an ungrounded answer. */
+const COOLDOWN_PLAN: readonly AttemptStep[] = [
+  { model: FALLBACK_MODEL, timeoutMs: 15_000, backoffMs: 0, onlyAfterTransient: false },
+  { model: FALLBACK_MODEL, timeoutMs: 15_000, backoffMs: 1_500, onlyAfterTransient: false },
+];
+
+/**
+ * After an overload or timeout the primary model is skipped for a while, so the next visitors don't
+ * wait for it again or spend two calls of the daily site cap per answer. Kept per isolate (best effort).
+ */
+const PRIMARY_COOLDOWN_MS = 10 * 60 * 1000;
+let primaryCooldownUntil = 0;
+
+/** Tests only: the cooldown is module state. */
+export function resetPrimaryCooldown(): void {
+  primaryCooldownUntil = 0;
+}
+
+/**
+ * Tries the primary model, then the fallback. `problems` scores an answer (0 = accept);
+ * an answer with problems (e.g. ungrounded numbers) is regenerated on the next model,
+ * and the answer with the fewest problems wins if none is clean.
+ */
 async function runWithFallback<T>(
   env: AiEnv,
   run: (model: string, signal: AbortSignal) => Promise<{ value: T; usage: TokenUsage | null }>,
@@ -516,7 +548,7 @@ async function runWithFallback<T>(
   let best: { value: T; model: string; score: number } | null = null;
   let lastError: unknown = null;
 
-  for (const step of ATTEMPT_PLAN) {
+  for (const step of Date.now() < primaryCooldownUntil ? COOLDOWN_PLAN : ATTEMPT_PLAN) {
     if (step.onlyAfterTransient && (best || !isTransient(lastError))) break;
     // The first call was booked by reserveAnalysis.
     if (attempts.length > 0 && !(await takeExtraCall(env))) break;
@@ -545,6 +577,7 @@ async function runWithFallback<T>(
       llmMs += ms;
       attempts.push({ model, outcome: 'error', ms, status: error instanceof ApiError ? error.status : undefined });
       lastError = error;
+      if (model === PRIMARY_MODEL && isTransient(error)) primaryCooldownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
       console.warn(
         JSON.stringify({
           event: 'ai_fallback',
@@ -804,6 +837,7 @@ async function handleRecommend(request: Request, env: AiEnv, ctx: AiContext, ip:
             responseMimeType: 'application/json',
             responseJsonSchema: RECOMMENDATION_JSON_SCHEMA,
             temperature: 0.2,
+            thinkingConfig: thinkingFor(model),
             maxOutputTokens: MAX_OUTPUT_TOKENS,
           },
         });
@@ -977,7 +1011,8 @@ async function handleConsult(request: Request, env: AiEnv, ctx: AiContext, ip: s
             responseMimeType: 'application/json',
             responseJsonSchema: CONSULT_JSON_SCHEMA,
             temperature: 0.2,
-            maxOutputTokens: 1600,
+            thinkingConfig: thinkingFor(model),
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
           },
         });
         let raw: unknown;
@@ -1217,7 +1252,7 @@ async function handleDiagnose(request: Request, env: AiEnv, ctx: AiContext, ip: 
       value: (await ai.models.generateContentStream({
         model,
         contents: diagnosePrompt(parsed.data),
-        config: { abortSignal: signal, systemInstruction: SYSTEM_INSTRUCTION, temperature: 0.4, maxOutputTokens: MAX_OUTPUT_TOKENS },
+        config: { abortSignal: signal, systemInstruction: SYSTEM_INSTRUCTION, temperature: 0.4, thinkingConfig: thinkingFor(model), maxOutputTokens: MAX_OUTPUT_TOKENS },
       })) as AsyncGenerator<Chunk>,
       usage: null,
     }));
